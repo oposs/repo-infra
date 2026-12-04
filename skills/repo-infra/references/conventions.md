@@ -130,6 +130,15 @@ release commit), register the Trusted Publisher for each new crate, then re-run
 the failed jobs; the re-run finds every crate on crates.io and finishes the
 release.
 
+`ri-publish-cpan` (D41) uploads with a PAUSE account: the secrets `PAUSE_USER`
+and `PAUSE_PASSWORD`, on the repository, or on the organisation when every
+CPAN distribution there uploads under one account. The job fails and names a
+secret that is empty. PAUSE accepts a file name once per account: a re-run
+that finds the name taken counts the file as uploaded, and a release whose
+tarball was uploaded by hand under the same name passes the same way. PAUSE
+mails its indexing report to the account; the job does not see it, so a
+distribution PAUSE accepts but cannot index shows only in that mail.
+
 ## Preparing a tree before make (D39)
 
 A checkout is not always ready for `make`. A repository with `configure.ac`

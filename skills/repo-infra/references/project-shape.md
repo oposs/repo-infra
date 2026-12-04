@@ -164,7 +164,8 @@ release.
 
 Verify: `release_assets` lists the archive and the latest release carries it.
 
-Met by: For autotools, `ri-release-source-tarball`.
+Met by: For autotools, `ri-release-source-tarball`. For a Perl `Makefile.PL`
+distribution, `ri-release-perl-mkpl-tarball`.
 
 ### `linux-packages`
 

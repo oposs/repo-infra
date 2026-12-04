@@ -1,0 +1,135 @@
+# repo-infra: ri-release-perl-mkpl-tarball v2
+#
+# Purpose: Build the `make dist` tarball of a Makefile.PL project before the merge (D28, D41).
+# Choose: Makefile.PL and no configure.ac, and the release ships the distribution tarball, for CPAN for example.
+# Supplies: Makefile.PL and the target thirdparty; the module version in a version_files entry; when the tree needs preparing before make, the `prepare` key in .github/repo-infra.json.
+# Produces: The artifact release-asset-source (`*.tar.gz`); list `*.tar.gz` in release_assets.
+# Call:
+#   tarball:
+#     uses: oposs/repo-infra/.github/workflows/ri-release-perl-mkpl-tarball.yml@v2
+#     with:
+#       version: ${{ inputs.version }}
+#       ref: ${{ inputs.ref }}
+#
+# The tarball is built from the release branch before the merge (D28); the
+# publish job attaches the file to the draft release, and ri-publish-cpan
+# takes it from there to PAUSE.
+
+name: Build the Perl distribution tarball
+
+on:
+  workflow_call:
+    inputs:
+      version:
+        description: The version the release builds, from release-build.yml.
+        type: string
+        required: true
+      ref:
+        description: The release branch commit to build, from release-build.yml (D28).
+        type: string
+        required: true
+      repository:
+        description: The repository to check out; the calling repository unless set (D33).
+        type: string
+        required: false
+        default: ${{ github.repository }}
+
+permissions:
+  contents: read
+
+jobs:
+  release-perl-mkpl-tarball:
+    name: Build the Perl distribution tarball
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          repository: ${{ inputs.repository }}
+          ref: ${{ inputs.ref }}
+
+      # The newest Perl of ri-ci-perl-mkpl's matrix. No thirdparty cache: the
+      # release is built from its own downloads, never from a cache another
+      # branch wrote.
+      - uses: shogo82148/actions-setup-perl@v1
+        with:
+          perl-version: '5.40'
+
+      - run: perl Makefile.PL
+
+      # The preparation step of ri-ci-man (D39), in the place ri-ci-perl-mkpl
+      # runs it. A test pins the copies equal.
+      - name: Prepare the tree (D39)
+        env:
+          DIRECTORY: .
+        run: |
+          prepare=''
+          if [ -f .github/repo-infra.json ]; then
+            prepare=$(jq -r '.prepare | if . == null then empty
+              elif type == "string" then select(test("\\S"))
+              else error("prepare must be a string") end' .github/repo-infra.json)
+          fi
+          cd "$DIRECTORY"
+          if [ -f configure.ac ]; then
+          sudo apt-get update
+          sudo apt-get install -y autoconf automake gettext podman
+          prepare=${prepare:-./bootstrap && ./configure}
+          fi
+          if [ -z "$prepare" ]; then
+            echo "No prepare key and no configure.ac: nothing to prepare."
+            exit 0
+          fi
+          echo "Preparing the tree: $prepare"
+          bash -e -o pipefail -c "$prepare"
+
+      # `make thirdparty` installs what Makefile.PL lists, the configure and
+      # build requirements among them, as ri-ci-perl-mkpl does before its
+      # tests. A failed dependency build says nothing useful on stdout; the
+      # log is the only place the actual error appears.
+      - name: Build the vendored dependencies
+        run: |
+          if make thirdparty; then
+            :
+          else
+            cat thirdparty/work/*/build.log
+            exit 1
+          fi
+
+      - name: Build the distribution tarball
+        run: make dist
+
+      # MakeMaker names the tarball <NAME>-<VERSION>.tar.gz, with NAME and the
+      # version from Makefile.PL (VERSION_FROM), not from the release. A module
+      # whose $VERSION is missing from version_files builds a tarball of the
+      # previous version, which PAUSE already holds. Exactly one tarball is
+      # expected; two means a stale one is committed and the upload would be a
+      # coin toss.
+      - name: Locate the tarball
+        env:
+          VERSION: ${{ inputs.version }}
+        run: |
+          set -euo pipefail
+          mapfile -t found < <(find . -maxdepth 1 -name '*.tar.gz' -printf '%P\n' | sort)
+          if [ "${#found[@]}" -eq 0 ]; then
+            echo "make dist produced no tarball" >&2
+            exit 1
+          fi
+          if [ "${#found[@]}" -gt 1 ]; then
+            echo "more than one tarball in the source root: ${found[*]}" >&2
+            echo "remove the committed ones; this job cannot tell which to upload" >&2
+            exit 1
+          fi
+          name="${found[0]}"
+          if ! [[ "$name" =~ ^[A-Za-z0-9._+-]+\.tar\.gz$ ]] || [[ "$name" != *"-$VERSION.tar.gz" ]]; then
+            echo "unexpected tarball name: ${name@Q}, expected <name>-$VERSION.tar.gz" >&2
+            echo "the module version must be a version_files entry of .github/repo-infra.json" >&2
+            exit 1
+          fi
+          mkdir -p "$RUNNER_TEMP/release-asset-source"
+          mv "$name" "$RUNNER_TEMP/release-asset-source/"
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: release-asset-source
+          path: ${{ runner.temp }}/release-asset-source/
+          if-no-files-found: error

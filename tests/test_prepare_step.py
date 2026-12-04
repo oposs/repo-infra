@@ -200,8 +200,8 @@ def test_the_pieces_that_run_make_are_the_ones_the_design_names():
     assert sorted({piece for piece, _, _, _ in _jobs_that_run_make()}) == [
         "ri-ci-container.yml", "ri-ci-man.yml", "ri-ci-perl-autotools.yml",
         "ri-ci-perl-mkpl.yml", "ri-release-distro-packages.yml",
-        "ri-release-go-binaries.yml", "ri-release-rust-binaries.yml",
-        "ri-release-source-tarball.yml"]
+        "ri-release-go-binaries.yml", "ri-release-perl-mkpl-tarball.yml",
+        "ri-release-rust-binaries.yml", "ri-release-source-tarball.yml"]
 
 
 def test_every_piece_that_runs_make_carries_the_identical_step():

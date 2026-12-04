@@ -591,6 +591,34 @@ packages:
     archives: x86_64-unknown-linux-musl aarch64-unknown-linux-musl
 ```
 
+### ri-release-perl-mkpl-tarball
+
+Called as `oposs/repo-infra/.github/workflows/ri-release-perl-mkpl-tarball.yml@v2`.
+
+**Purpose:** Build the `make dist` tarball of a Makefile.PL project before the merge (D28, D41).
+
+**Choose it when:** Makefile.PL and no configure.ac, and the release ships the distribution tarball, for CPAN for example.
+
+**The repository supplies:** Makefile.PL and the target thirdparty; the module version in a version_files entry; when the tree needs preparing before make, the `prepare` key in .github/repo-infra.json.
+
+**Produces:** The artifact release-asset-source (`*.tar.gz`); list `*.tar.gz` in release_assets.
+
+| Input | Type | Required | Default | Description |
+|---|---|---|---|---|
+| `version` | string | yes |  | The version the release builds, from release-build.yml. |
+| `ref` | string | yes |  | The release branch commit to build, from release-build.yml (D28). |
+| `repository` | string | no | `${{ github.repository }}` | The repository to check out; the calling repository unless set (D33). |
+
+**Permissions it needs:** contents: read
+
+```yaml
+tarball:
+  uses: oposs/repo-infra/.github/workflows/ri-release-perl-mkpl-tarball.yml@v2
+  with:
+    version: ${{ inputs.version }}
+    ref: ${{ inputs.ref }}
+```
+
 ### ri-release-rust-binaries
 
 Called as `oposs/repo-infra/.github/workflows/ri-release-rust-binaries.yml@v2`.
@@ -656,6 +684,43 @@ tarball:
 ```
 
 ## Publish: called from release-publish.yml
+
+### ri-publish-cpan
+
+Called as `oposs/repo-infra/.github/workflows/ri-publish-cpan.yml@v2`.
+
+**Purpose:** Upload the release's distribution tarball to CPAN through PAUSE (D41).
+
+**Choose it when:** The distribution is published on CPAN.
+
+**The repository supplies:** The secrets PAUSE_USER and PAUSE_PASSWORD; one `*.tar.gz` named <name>-<version>.tar.gz on the release, built by ri-release-perl-mkpl-tarball.
+
+| Input | Type | Required | Default | Description |
+|---|---|---|---|---|
+| `release_id` | string | yes |  | The draft release holding the tarball, from ri-publish-tag. |
+| `head` | string | yes |  | The commit the release was built from, from ri-publish-tag; named in the job's notice. |
+
+| Secret | Required | Description |
+|---|---|---|
+| `PAUSE_USER` | yes | The PAUSE account the distribution is uploaded under. The job fails and names it when it is empty. |
+| `PAUSE_PASSWORD` | yes | The password of the PAUSE account. The job fails and names it when it is empty. |
+
+**Permissions it needs:** contents: write
+
+```yaml
+cpan:
+  needs: [publish]
+  if: needs.publish.outputs.release_id != ''
+  uses: oposs/repo-infra/.github/workflows/ri-publish-cpan.yml@v2
+  permissions:
+    contents: write
+  with:
+    release_id: ${{ needs.publish.outputs.release_id }}
+    head: ${{ needs.publish.outputs.head }}
+  secrets:
+    PAUSE_USER: ${{ secrets.PAUSE_USER }}
+    PAUSE_PASSWORD: ${{ secrets.PAUSE_PASSWORD }}
+```
 
 ### ri-publish-crates-io
 

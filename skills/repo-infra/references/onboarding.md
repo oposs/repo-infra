@@ -51,7 +51,7 @@ specified actions and reusable workflows".
    - CI: the pieces `ci.yml` calls, and the `rust` key or other config they need.
    - Release targets: every target of `native-targets` the program builds for.
    - Packages and channels: `.deb` and `.rpm` through `ri-release-nfpm` and
-     `ri-publish-gitea`, the Homebrew formula, crates.io.
+     `ri-publish-gitea`, the Homebrew formula, crates.io, CPAN.
    - Documentation: the manual, the README (`readme-current`, `badges`,
      `install-text`), the demo or the screenshot, the `writing-style` review.
 
@@ -196,7 +196,7 @@ project's own `release-build-local.yml`.
 `release-publish.yml` triggers on `push` to `main` with `paths: [CHANGES.md]`,
 carries `concurrency:` with `group: release-publish` and `cancel-in-progress:
 false`, and has one job `publish` calling `ri-publish-tag`, the publish pieces
-(`ri-publish-crates-io`, `ri-publish-gitea`) and the closing job `finalize`
+(`ri-publish-crates-io`, `ri-publish-gitea`, `ri-publish-cpan`) and the closing job `finalize`
 calling `ri-publish-finalize`. The concurrency group keeps two publish runs
 from overlapping; without it a second merge starts a run while the first is
 still attaching files. The file has no `workflow_dispatch` trigger on purpose:
@@ -418,8 +418,24 @@ placeholder such as `"unreleased"`: `ri-publish-tag` checks the files on every
 CHANGES.md push to main and fails with "CHANGES.md says 1.1.3 but these
 disagree: <file>", and that failing check then makes Create release PR refuse.
 
-Go, the GitHub Action and Perl `Makefile.PL` repositories have no entry here.
-Name the file that holds their version if they keep one.
+A Perl `Makefile.PL` distribution takes its version from the module that
+`VERSION_FROM` names, for CallBackery `lib/CallBackery.pm` with
+`our $VERSION = '0.62.2';`. `ri-release-perl-mkpl-tarball` refuses a tarball
+of another version, so the module is an entry. Perl's `$VERSION` would be taken
+for the placeholder, so the entry spells it `[$]VERSION` and keeps the head of
+the line in a named group:
+
+```json
+{
+  "path": "lib/CallBackery.pm",
+  "pattern": "^(?<head>our [$]VERSION = ')[^']*'",
+  "replacement": "$<head>$VERSION'",
+  "verify": "^our [$]VERSION = '$VERSION'"
+}
+```
+
+Go and the GitHub Action have no entry here. Name the file that holds their
+version if they keep one.
 
 ## Questions to ask
 
@@ -449,6 +465,11 @@ Candidates a repository's files suggest but do not decide:
   written during the onboarding (`man-page` in `references/project-shape.md`).
 - `configure.ac` with `cpanfile` suggests `ri-release-source-tarball`, which
   builds the `make dist` tarball before the release pull request exists.
+- `Makefile.PL` without `configure.ac`, released to CPAN (a `dist.sh` or
+  Makefile target running `cpan-upload`, a page on metacpan), suggests
+  `ri-release-perl-mkpl-tarball` with `*.tar.gz` in `release_assets`, and
+  `ri-publish-cpan` with the secrets `PAUSE_USER` and `PAUSE_PASSWORD`
+  (`references/conventions.md`).
 - `Cargo.toml` with a binary users install suggests `ri-release-rust-binaries`,
   `ri-release-nfpm` with an `nfpm.yaml`, and `ri-release-homebrew` with
   `Formula/<bin>.rb` from the template in `references/project-shape.md`, all

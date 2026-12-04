@@ -1,0 +1,160 @@
+# repo-infra: ri-publish-cpan v2
+#
+# Purpose: Upload the release's distribution tarball to CPAN through PAUSE (D41).
+# Choose: The distribution is published on CPAN.
+# Supplies: The secrets PAUSE_USER and PAUSE_PASSWORD; one `*.tar.gz` named
+#   <name>-<version>.tar.gz on the release, built by ri-release-perl-mkpl-tarball.
+# Call:
+#   cpan:
+#     needs: [publish]
+#     if: needs.publish.outputs.release_id != ''
+#     uses: oposs/repo-infra/.github/workflows/ri-publish-cpan.yml@v2
+#     permissions:
+#       contents: write
+#     with:
+#       release_id: ${{ needs.publish.outputs.release_id }}
+#       head: ${{ needs.publish.outputs.head }}
+#     secrets:
+#       PAUSE_USER: ${{ secrets.PAUSE_USER }}
+#       PAUSE_PASSWORD: ${{ secrets.PAUSE_PASSWORD }}
+#
+# Takes the one .tar.gz of the draft release and uploads it with cpan-upload
+# (CPAN::Uploader). PAUSE indexes the file and sends its report by mail to the
+# PAUSE account; this job sees only that PAUSE accepted the upload. The caller
+# lists this job in the `needs:` of finalize, so a failed upload keeps the
+# release a draft.
+#
+# A re-run uploads nothing twice. PAUSE answers HTTP 409 to a file name this
+# account has uploaded before, even one deleted since, and the job counts that
+# answer as uploaded. PAUSE does not say whether the stored file has the same
+# bytes, so a tarball of that name uploaded by hand also counts.
+
+name: Publish to CPAN
+
+on:
+  workflow_call:
+    inputs:
+      release_id:
+        description: The draft release holding the tarball, from ri-publish-tag.
+        type: string
+        required: true
+      head:
+        description: The commit the release was built from, from ri-publish-tag; named in the job's notice.
+        type: string
+        required: true
+    secrets:
+      PAUSE_USER:
+        description: The PAUSE account the distribution is uploaded under. The job fails and names it when it is empty.
+        required: true
+      PAUSE_PASSWORD:
+        description: The password of the PAUSE account. The job fails and names it when it is empty.
+        required: true
+
+permissions:
+  contents: read
+
+jobs:
+  publish-cpan:
+    name: Publish to CPAN
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    # write, not read: a draft release and its assets are invisible to a token
+    # that cannot push ("Only users with push access will receive listings
+    # for draft releases", GitHub REST documentation of releases).
+    permissions:
+      contents: write
+    steps:
+      # A secret the caller passes but nobody set arrives as an empty string,
+      # and cpan-upload would then wait for a password on its terminal.
+      - name: Check the PAUSE credentials
+        env:
+          PAUSE_USER: ${{ secrets.PAUSE_USER }}
+          PAUSE_PASSWORD: ${{ secrets.PAUSE_PASSWORD }}
+        run: |
+          status=0
+          for secret in PAUSE_USER PAUSE_PASSWORD; do
+            if [ -z "${!secret}" ]; then
+              echo "::error::The secret $secret is empty. Set PAUSE_USER and PAUSE_PASSWORD on the repository, or on the organisation."
+              status=1
+            fi
+          done
+          exit "$status"
+
+      # By asset id through the API: browser_download_url does not serve
+      # drafts. The tag gives the version, so a tarball of another version
+      # (a module $VERSION the release did not rewrite) stops here instead of
+      # reaching PAUSE, where its name may already exist and would read as
+      # uploaded.
+      - name: Fetch the tarball from the draft release
+        id: fetch
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_ID: ${{ inputs.release_id }}
+        run: |
+          set -euo pipefail
+          api="repos/$GITHUB_REPOSITORY/releases"
+          tag=$(gh api "$api/$RELEASE_ID" --jq .tag_name)
+          version="${tag#v}"
+          mapfile -t found < <(gh api --paginate "$api/$RELEASE_ID/assets" \
+            --jq '.[] | select(.name | endswith(".tar.gz")) | "\(.id) \(.name)"' | sort -k2)
+          if [ "${#found[@]}" -eq 0 ]; then
+            echo "the release $tag carries no .tar.gz; list *.tar.gz in release_assets and build it with ri-release-perl-mkpl-tarball" >&2
+            exit 1
+          fi
+          if [ "${#found[@]}" -gt 1 ]; then
+            echo "the release $tag carries more than one .tar.gz: ${found[*]}" >&2
+            echo "this job uploads one distribution and cannot tell which" >&2
+            exit 1
+          fi
+          read -r id name <<< "${found[0]}"
+          if ! [[ "$name" =~ ^[A-Za-z0-9._+-]+\.tar\.gz$ ]] || [[ "$name" != *"-$version.tar.gz" ]]; then
+            echo "unexpected tarball name: ${name@Q}, expected <name>-$version.tar.gz for $tag" >&2
+            exit 1
+          fi
+          dir="$RUNNER_TEMP/cpan"
+          mkdir -p "$dir"
+          gh api -H 'Accept: application/octet-stream' "$api/assets/$id" > "$dir/$name"
+          echo "file=$dir/$name" >> "$GITHUB_OUTPUT"
+
+      # CPAN::Uploader brings LWP::Protocol::https, which PAUSE needs. No
+      # module cache: the tool that holds the password is installed fresh.
+      - uses: shogo82148/actions-setup-perl@v1
+        with:
+          perl-version: '5.40'
+          install-modules-with: cpanm
+          install-modules-args: --notest
+          install-modules: CPAN::Uploader
+          enable-modules-cache: false
+
+      # The password goes to cpan-upload in a config file only the runner user
+      # can read, never on the command line, and there is no --verbose, which
+      # prints the request with its Authorization header. cpan-upload reads a
+      # value up to the end of its line, so a password cannot hold a newline.
+      #
+      # cpan-upload dies with "request failed with error code 409" when PAUSE
+      # already holds the file name (pause_2017 Controller/User/Uri.pm sets 409
+      # only for a duplicate uriid, which is <user dir>/<file name>).
+      - name: Upload to PAUSE
+        env:
+          FILE: ${{ steps.fetch.outputs.file }}
+          HEAD: ${{ inputs.head }}
+          PAUSE_USER: ${{ secrets.PAUSE_USER }}
+          PAUSE_PASSWORD: ${{ secrets.PAUSE_PASSWORD }}
+        run: |
+          set -euo pipefail
+          name="${FILE##*/}"
+          conf="$RUNNER_TEMP/pause.conf"
+          (umask 077 && printf 'user %s\npassword %s\n' "$PAUSE_USER" "$PAUSE_PASSWORD" > "$conf")
+          log="$RUNNER_TEMP/cpan-upload.log"
+          if cpan-upload --config "$conf" "$FILE" < /dev/null > "$log" 2>&1; then
+            cat "$log"
+            echo "::notice::$name (built from $HEAD) uploaded to PAUSE; PAUSE mails its indexing report to $PAUSE_USER."
+            exit 0
+          fi
+          cat "$log"
+          if grep -q 'request failed with error code 409' "$log"; then
+            echo "::notice::PAUSE already holds $name for $PAUSE_USER - not uploading it again."
+            exit 0
+          fi
+          echo "::error::cpan-upload could not upload $name to PAUSE."
+          exit 1

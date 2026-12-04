@@ -197,8 +197,9 @@ have done.
 Both **Re-run failed jobs** and a whole-workflow re-run finish a stopped
 publish. The publish pieces skip what an earlier attempt uploaded:
 `ri-publish-crates-io` asks crates.io and publishes only the workspace crates
-whose version is not there yet, and `ri-publish-gitea` counts a file Gitea
-already holds as uploaded (below). `ri-publish-crates-io` also re-runs its
+whose version is not there yet, `ri-publish-gitea` counts a file Gitea
+already holds as uploaded (below), and `ri-publish-cpan` counts PAUSE's
+answer that it holds the file name (HTTP 409) as uploaded. `ri-publish-crates-io` also re-runs its
 own publish, up to four times, when cargo times out waiting for the crates.io
 index or crates.io answers HTTP 429. A whole-workflow re-run finishes a stopped
 release only when every publish job the repository wrote itself does the
@@ -263,7 +264,9 @@ calls what the repository builds with:
 
 - build pieces from the catalogue. `ri-release-source-tarball` runs
   `./bootstrap`, `./configure` and `make dist` at `ref` and uploads the tarball
-  as the artifact `release-asset-source`.
+  as the artifact `release-asset-source`; `ri-release-perl-mkpl-tarball` does
+  the same for a Perl `Makefile.PL` distribution with `perl Makefile.PL`,
+  `make thirdparty` and `make dist`.
 - the project's own `.github/workflows/release-build-local.yml`, called with
   `version` and `ref`.
 
