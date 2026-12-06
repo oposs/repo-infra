@@ -117,5 +117,18 @@ which the locate step moved into the artifact folder.
 
 ## Proof
 
-Open. CallBackery's `release-build.yml` and `release-publish.yml` call both
-pieces at `@feat/perl-mkpl-release` for the proof run.
+Done with CallBackery 0.62.3 on 2026-12-06. Both callers used
+`@feat/perl-mkpl-release`.
+
+- Create release PR, run 47699358590: `ri-release-perl-mkpl-tarball` built
+  `CallBackery-0.62.3.tar.gz` (141 entries; same file list as the hand-made
+  0.62.2 apart from `CHANGES.md` and the META files) and attached it to the
+  draft with `release-build.json`. Release pull request oetiker/callbackery#252.
+- Publish, run 47707059403: `ri-publish-cpan` installed CPAN::Uploader,
+  downloaded the draft asset and uploaded it. PAUSE answered
+  `PAUSE add message sent ok [200]`, and
+  `cpan.metacpan.org/authors/id/O/OE/OETIKER/CallBackery-0.62.3.tar.gz`
+  served the file minutes later.
+
+The 409 path (re-run after a successful upload) did not occur in the proof;
+the tests and the local server run in the commit cover it.
