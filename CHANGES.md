@@ -14,6 +14,13 @@ pull request adds its entry as a file in `CHANGES.d/new/`,
 `CHANGES.d/changed/` or `CHANGES.d/fixed/`. The release pull request moves
 the entries into this file.
 
+## 2.19.0 - 2026-12-06
+
+### New
+
+- A Perl library built with `Makefile.PL` can now release through Create release PR: `ri-release-perl-mkpl-tarball` builds the `make dist` tarball, and the release attaches it when `release_assets` lists `*.tar.gz`. The build stops with "unexpected tarball name" when the tarball does not carry the release version, which happens when the module's `$VERSION` is not a `version_files` entry.
+- `ri-publish-cpan` uploads that tarball to CPAN with the secrets `PAUSE_USER` and `PAUSE_PASSWORD`, and the release stays a draft until the upload succeeds. An empty secret stops the job with "The secret PAUSE_USER is empty"; a re-run counts a file PAUSE already holds as uploaded.
+
 ## 2.18.1 - 2026-11-26
 
 ### Fixed
