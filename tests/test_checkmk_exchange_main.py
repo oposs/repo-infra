@@ -206,7 +206,7 @@ def test_a_long_readme_is_cut_at_the_last_heading_that_fits(fake, tmp_path, caps
     [post] = uploads(fake)
     sent = post["body"]["description"]
     kept = ("# Ceph\n\n" + section("A", 2000) + section("B", 2000)).rstrip()
-    assert sent == kept + f"\n\nThe full README is at {REPO_URL}.\n"
+    assert sent == kept + f"\n\nThe full README is at [{REPO_URL}]({REPO_URL}).\n"
     assert len(sent) <= 5000
     out = capsys.readouterr().out
     assert f"README.md cut at a heading to {len(sent)} of {len(readme)} characters" in out
@@ -229,3 +229,47 @@ def test_a_first_section_too_long_to_cut_is_refused(fake, tmp_path, capsys):
     assert out.startswith("::error::")
     assert "5000" in out and "README.md" in out
     assert uploads(fake) == []
+
+
+BLOB = "https://github.com/oposs/cmk-oposs_ceph/blob/abc123/"
+
+
+def created_text(fake, tmp_path, readme):
+    assert run(fake, tmp_path, "oposs_ceph-1.0.0.mkp", "1.0.0", readme, ICON) == 0
+    [post] = uploads(fake)
+    return post["body"]["description"]
+
+
+def test_an_image_becomes_a_link_and_a_badge_its_link(fake, tmp_path, capsys):
+    readme = (
+        "# Ceph\n\n[![CI](https://x/badge.svg)](https://x/ci)\n\n"
+        "![Overview](https://x/shot.png)\n"
+    )
+    assert created_text(fake, tmp_path, readme) == (
+        "# Ceph\n\n[CI](https://x/ci)\n\n[Overview](https://x/shot.png)\n"
+    )
+    assert "2 images made links" in capsys.readouterr().out
+
+
+def test_a_relative_link_points_at_the_release_commit(fake, tmp_path, capsys):
+    readme = "# Ceph\n\nSee [LICENSE](LICENSE), [docs](./docs/a.md) and [top](#ceph).\n"
+    assert created_text(fake, tmp_path, readme) == (
+        f"# Ceph\n\nSee [LICENSE]({BLOB}LICENSE), [docs]({BLOB}docs/a.md) and [top](#ceph).\n"
+    )
+    assert "2 relative links made absolute" in capsys.readouterr().out
+
+
+def test_autolinks_become_links_and_raw_tags_text(fake, tmp_path, capsys):
+    readme = "# Ceph\n\nMail <tobi@oetiker.ch> or see <https://x/y>.\nService <device> (<serial>)\n"
+    assert created_text(fake, tmp_path, readme) == (
+        "# Ceph\n\nMail [tobi@oetiker.ch](mailto:tobi@oetiker.ch) or see [https://x/y](https://x/y).\n"
+        "Service \\<device> (\\<serial>)\n"
+    )
+    out = capsys.readouterr().out
+    assert "2 autolinks made links" in out and "2 tags escaped" in out
+
+
+def test_code_is_left_alone(fake, tmp_path, capsys):
+    readme = "# Ceph\n\nRun `cat <file>` or:\n\n```sh\necho <x> ![a](b) [c](d)\n```\n"
+    assert created_text(fake, tmp_path, readme) == readme
+    assert "README.md adapted" not in capsys.readouterr().out

@@ -157,8 +157,10 @@ A plugin the Exchange does not know yet needs `checkmk_exchange_icon` in
 `.github/repo-infra.json`, the icon's label as the picker on
 exchange.checkmk.com/packages/new shows it, for example `"Storage"`, and a
 `README.md`, whose text becomes the description of the new package. The
-Exchange takes 5000 characters; a longer README is cut at a heading and ends
-with a link to the full README on GitHub. Checkmk
+Exchange takes no images, no raw HTML and no relative links, so images become
+links, relative links point at the release commit, and raw tags are escaped.
+It takes 5000 characters; a longer README is cut at a heading and ends with a
+link to the full README on GitHub. Checkmk
 reviews every new version and every new package before the Exchange shows it,
 so a green job means the upload was accepted, not that the version is
 published. A re-run posts nothing the Exchange already holds: a version in

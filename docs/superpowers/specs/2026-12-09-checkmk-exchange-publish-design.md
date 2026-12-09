@@ -137,8 +137,15 @@ the Exchange renders Markdown). The Exchange takes at most 5000 characters
 ("The description field must not be greater than 5000 characters.", seen in
 the proof); 6 of the 16 oposs plugin READMEs are longer. A longer README is cut
 before the last heading (outside code blocks) that leaves room for a closing
-line "The full README is at <server>/<repository>#readme." (owner's ruling
-2026-12-09). A README whose first heading already comes too late fails and
+line "The full README is at <server>/<repository>#readme." as a link (owner's
+ruling 2026-12-09). Before the cut, the README is put into the Markdown the
+Exchange takes (its editor's `markdown-config` allows no images, no raw HTML
+and links with http, https, mailto or tel only; the second bgp_mon upload was
+refused with "The description field contains Markdown that is not allowed."):
+an image becomes a link to it, a linked badge its link, a relative link points
+at the release commit's blob, an autolink becomes a link and a raw tag is
+escaped; code is left alone (owner's ruling 2026-12-09). The notice counts
+each change. A README whose first heading already comes too late fails and
 says so. The notice names the cut length. The icon is `checkmk_exchange_icon` in
 `.github/repo-infra.json`, the icon's label as the picker on
 `/packages/new` shows it, for example `"Storage"`. The site builds the list

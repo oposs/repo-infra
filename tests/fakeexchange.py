@@ -46,6 +46,7 @@ import importlib.util
 import itertools
 import json
 import pathlib
+import re
 import threading
 import urllib.parse
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -61,6 +62,15 @@ SCRIPT = (
 SESSION = "checkmk_exchange_session"
 INVALID = "Your code is invalid"
 DESCRIPTION_TOO_LONG = "The description field must not be greater than 5000 characters."
+MARKDOWN_NOT_ALLOWED = "The description field contains Markdown that is not allowed."
+DISALLOWED = re.compile(
+    r"!\[|(?<!\\)<[A-Za-z/][^>]*>|\]\((?!(https?|mailto|tel):|#)[^)]*\)"
+)
+
+
+def _outside_code(text):
+    text = re.sub(r"(?ms)^ {0,3}(```|~~~).*?^ {0,3}\1[^\n]*$", "", text)
+    return re.sub(r"`[^`\n]*`", "", text)
 USER = {
     "name": "OETIKER+PARTNER AG",
     "two_fa": {"set": True, "requested": False, "available": True, "confirm_seconds": 0},
@@ -276,6 +286,12 @@ class FakeExchange:
         # (oposs/cmk-oposs_bgp_mon run 48421293188, a README of 5294 characters).
         if new and len(fields["description"]) > 5000:
             session["errors"] = {"description": [DESCRIPTION_TOO_LONG]}
+            return answer.redirect(back)
+        # The second bgp_mon upload (run 48422203143) was refused for its
+        # Markdown: images, relative links, an autolink. The fake refuses the
+        # constructs the job rewrites, outside code.
+        if new and DISALLOWED.search(_outside_code(fields["description"])):
+            session["errors"] = {"description": [MARKDOWN_NOT_ALLOWED]}
             return answer.redirect(back)
         if new:
             slug = name.replace("_", "-")

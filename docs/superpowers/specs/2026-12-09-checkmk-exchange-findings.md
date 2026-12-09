@@ -375,3 +375,11 @@ without the Inertia headers:
 - `POST /packages/new` with a description of 5294 characters answered
   `errors.description` = "The description field must not be greater than
   5000 characters." No package was created.
+- `POST /packages/new` with the bgp_mon README cut to 4965 characters
+  answered `errors.description` = "The description field contains Markdown
+  that is not allowed." No package was created. The editor's
+  `markdown-config-*.js` lists the allowed tags: strong, em, del, ins, sup,
+  sub, mark, br, h1 to h6, p, ul, ol, li, blockquote, code, pre, hr, a
+  (href with http, https, mailto or tel), table, thead, tbody, tr, th, td.
+  That README had images, relative links and an autolink; which of them the
+  site refused is not known.

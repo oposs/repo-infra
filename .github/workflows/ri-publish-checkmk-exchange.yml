@@ -23,8 +23,11 @@
 # Takes the one .mkp of the release and uploads it as a new version of its
 # package on the Exchange, or as a new package with the text of README.md and
 # the icon of checkmk_exchange_icon, both read at the release commit, when the
-# Exchange has no package of that name yet. A README.md over the Exchange's
-# 5000 characters is cut at a heading and ends with a link to the full one.
+# Exchange has no package of that name yet. README.md is put into the Markdown
+# the Exchange takes first: images become links, relative links point at the
+# release commit, autolinks become links and raw tags are escaped. A text over
+# the Exchange's 5000 characters is then cut at a heading and ends with a link
+# to the full README.
 # Checkmk reviews every new version
 # and package before the Exchange shows it.
 #

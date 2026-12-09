@@ -480,13 +480,91 @@ def _read_text(path):
         raise ExchangeError(f"cannot read {path}: {error.strerror}") from None
 
 
+# What the Exchange's Markdown allows (its editor's markdown-config: no img,
+# links with http, https, mailto or tel only, no raw HTML); the second bgp_mon
+# upload was refused with "The description field contains Markdown that is
+# not allowed." Code is left alone.
+BADGE = re.compile(r"\[!\[([^\]]*)\]\([^)]*\)\]\(([^)]*)\)")
+IMAGE = re.compile(r"!\[([^\]]*)\]\(\s*([^)\s]+)[^)]*\)")
+AUTOLINK = re.compile(r"<((?:https?|mailto|tel):[^>\s]+|[^@<>\s]+@[^@<>\s]+\.[^@<>\s]+)>")
+TAG = re.compile(r"(?<!\\)<(?=[A-Za-z/!?])")
+LINK = re.compile(r"(?<!!)\[([^\]]*)\]\(\s*([^)\s]+)([^)]*)\)")
+ABSOLUTE = re.compile(r"(?i)(https?|mailto|tel):|#")
+CODE_SPAN = re.compile(r"(`+).*?\1")
+
+
+def _adapt(text, blob):
+    """README.md in the Markdown the Exchange takes: an image becomes a link
+    to it (a linked badge its link), a relative link points at the release
+    commit under blob, an autolink becomes a link and a raw tag text. Returns
+    the text and the count of each change."""
+    counts = {"images": 0, "links": 0, "autolinks": 0, "tags": 0}
+
+    def badge(m):
+        counts["images"] += 1
+        return f"[{m.group(1)}]({m.group(2)})"
+
+    def image(m):
+        counts["images"] += 1
+        return f"[{m.group(1) or m.group(2)}]({m.group(2)})"
+
+    def autolink(m):
+        counts["autolinks"] += 1
+        target = m.group(1)
+        if "@" in target and ":" not in target:
+            return f"[{target}](mailto:{target})"
+        return f"[{target}]({target})"
+
+    def tag(m):
+        counts["tags"] += 1
+        return "\\<"
+
+    def link(m):
+        url = m.group(2)
+        if ABSOLUTE.match(url):
+            return m.group(0)
+        counts["links"] += 1
+        return f"[{m.group(1)}]({urllib.parse.urljoin(blob, url.lstrip('/'))}{m.group(3)})"
+
+    def prose(part):
+        part = BADGE.sub(badge, part)
+        part = IMAGE.sub(image, part)
+        part = AUTOLINK.sub(autolink, part)
+        part = TAG.sub(tag, part)
+        return LINK.sub(link, part)
+
+    out = []
+    fenced = False
+    for line in text.splitlines(keepends=True):
+        if FENCE.match(line):
+            fenced = not fenced
+            out.append(line)
+        elif fenced:
+            out.append(line)
+        else:
+            pieces, last = [], 0
+            for m in CODE_SPAN.finditer(line):
+                pieces += [prose(line[last : m.start()]), m.group(0)]
+                last = m.end()
+            out.append("".join(pieces) + prose(line[last:]))
+    return "".join(out), counts
+
+
+ADAPTED = {
+    "images": "images made links",
+    "links": "relative links made absolute",
+    "autolinks": "autolinks made links",
+    "tags": "tags escaped",
+}
+
+
 def _description(text, link):
     """The package text from README.md: whole when it fits the Exchange,
     else cut before the last heading that leaves room for a line linking the
     full README. Returns the text and whether it was cut."""
     if len(text) <= DESCRIPTION_LIMIT:
         return text, False
-    note = f"\n\nThe full README is at {link}.\n"
+    note = f"\n\nThe full README is at [{link}]({link}).\n"
     cut = None
     fenced = False
     position = 0
@@ -542,14 +620,18 @@ def _upload(args, env):
                 f"{args.readme}, which is missing or empty"
             )
         server = env.get("GITHUB_SERVER_URL") or "https://github.com"
-        link = f"{server}/{env.get('GITHUB_REPOSITORY', '')}#readme"
-        description, cut = _description(text, link)
+        repository = f"{server}/{env.get('GITHUB_REPOSITORY', '')}"
+        adapted, counts = _adapt(text, f"{repository}/blob/{args.head}/")
+        description, cut = _description(adapted, f"{repository}#readme")
         exchange.create_package(mkp, description, _icon_of(pathlib.Path(args.config)))
-        shortened = (
-            f", with README.md cut at a heading to {len(description)} of {len(text)} characters"
-            if cut
-            else ""
-        )
+        changes = [f"{n} {ADAPTED[k]}" for k, n in counts.items() if n]
+        shortened = ""
+        if changes:
+            shortened = f", README.md adapted for the Exchange ({', '.join(changes)})"
+        if cut:
+            shortened += (
+                f", README.md cut at a heading to {len(description)} of {len(adapted)} characters"
+            )
         return (
             f"{built} uploaded to the Checkmk Exchange as a new package {slug}{shortened}; "
             "it waits for review by Checkmk."
