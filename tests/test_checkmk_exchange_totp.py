@@ -36,3 +36,10 @@ def test_a_secret_that_is_not_base32_is_an_exchange_error_without_the_secret():
         exchange.totp("not!base32", 59)
     assert "CHECKMK_EXCHANGE_TOTP" in str(e.value)
     assert "not!base32" not in str(e.value)
+
+
+@pytest.mark.parametrize("secret", ["", "   "])
+def test_an_empty_secret_is_an_exchange_error_naming_it(secret):
+    with pytest.raises(exchange.ExchangeError) as e:
+        exchange.totp(secret, 59)
+    assert "CHECKMK_EXCHANGE_TOTP" in str(e.value)
