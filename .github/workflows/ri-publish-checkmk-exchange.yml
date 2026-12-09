@@ -1,0 +1,167 @@
+# repo-infra: ri-publish-checkmk-exchange v2
+#
+# Purpose: Upload the release's MKP to the Checkmk Exchange (exchange.checkmk.com) (D42).
+# Choose: The repository is a Checkmk plugin released with ri-release-mkp.
+# Supplies: The secrets CHECKMK_EXCHANGE_REMEMBER and CHECKMK_EXCHANGE_TOTP;
+#   for a plugin not yet on the Exchange, the icon label checkmk_exchange_icon
+#   in .github/repo-infra.json and a README.md; one `*.mkp` named
+#   <name>-<version>.mkp on the release, built by ri-release-mkp.
+# Call:
+#   checkmk-exchange:
+#     needs: [publish, finalize]
+#     if: needs.publish.outputs.release_id != ''
+#     uses: oposs/repo-infra/.github/workflows/ri-publish-checkmk-exchange.yml@v2
+#     permissions:
+#       contents: read
+#     with:
+#       release_id: ${{ needs.publish.outputs.release_id }}
+#       head: ${{ needs.publish.outputs.head }}
+#     secrets:
+#       CHECKMK_EXCHANGE_REMEMBER: ${{ secrets.CHECKMK_EXCHANGE_REMEMBER }}
+#       CHECKMK_EXCHANGE_TOTP: ${{ secrets.CHECKMK_EXCHANGE_TOTP }}
+#
+# Takes the one .mkp of the release and uploads it as a new version of its
+# package on the Exchange, or as a new package with the text of README.md and
+# the icon of checkmk_exchange_icon, both read at the release commit, when the
+# Exchange has no package of that name yet. Checkmk reviews every new version
+# and package before the Exchange shows it.
+#
+# The job runs after finalize, not before it: the Exchange has no API, and the
+# upload copies what a browser does, so a change to the site can fail it on a
+# day when the plugin is fine. A failure here leaves the GitHub release
+# published; the red job is the signal. A re-run uploads nothing twice: a
+# version the Exchange already holds, in review or published, ends the job
+# with a notice.
+
+name: Publish to the Checkmk Exchange
+
+on:
+  workflow_call:
+    inputs:
+      release_id:
+        description: The release holding the MKP, from ri-publish-tag.
+        type: string
+        required: true
+      head:
+        description: The commit the release was built from, from ri-publish-tag; README.md and .github/repo-infra.json are read there.
+        type: string
+        required: true
+    secrets:
+      CHECKMK_EXCHANGE_REMEMBER:
+        description: The remember cookie of the Exchange account as <name>=<value>, from a browser login with "Remember me". The job fails and names it when it is empty.
+        required: true
+      CHECKMK_EXCHANGE_TOTP:
+        description: The base32 secret of the account's two-factor login. The job fails and names it when it is empty.
+        required: true
+
+permissions:
+  contents: read
+
+jobs:
+  publish-checkmk-exchange:
+    name: Publish to the Checkmk Exchange
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    # read: the release is published by the time this job runs.
+    permissions:
+      contents: read
+    steps:
+      # A secret the caller passes but nobody set arrives as an empty string.
+      - name: Check the Exchange credentials
+        env:
+          CHECKMK_EXCHANGE_REMEMBER: ${{ secrets.CHECKMK_EXCHANGE_REMEMBER }}
+          CHECKMK_EXCHANGE_TOTP: ${{ secrets.CHECKMK_EXCHANGE_TOTP }}
+        run: |
+          status=0
+          for secret in CHECKMK_EXCHANGE_REMEMBER CHECKMK_EXCHANGE_TOTP; do
+            if [ -z "${!secret}" ]; then
+              echo "::error::The secret $secret is empty. Set CHECKMK_EXCHANGE_REMEMBER and CHECKMK_EXCHANGE_TOTP on the organisation, or on the repository."
+              status=1
+            fi
+          done
+          exit "$status"
+
+      # By asset id through the API, as ri-publish-cpan takes its tarball. The
+      # tag gives the version, so an MKP of another version stops here instead
+      # of reaching the Exchange, where it may already exist and would read as
+      # uploaded. README.md and .github/repo-infra.json come from the release
+      # commit; a file the repository lacks is left absent, and the upload
+      # script decides whether it needs it (only a new package does).
+      - name: Fetch the MKP, README and config of the release
+        id: fetch
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_ID: ${{ inputs.release_id }}
+          HEAD: ${{ inputs.head }}
+        run: |
+          set -euo pipefail
+          api="repos/$GITHUB_REPOSITORY/releases"
+          tag=$(gh api "$api/$RELEASE_ID" --jq .tag_name)
+          version="${tag#v}"
+          mapfile -t found < <(gh api --paginate "$api/$RELEASE_ID/assets" \
+            --jq '.[] | select(.name | endswith(".mkp")) | "\(.id) \(.name)"' | sort -k2)
+          if [ "${#found[@]}" -eq 0 ]; then
+            echo "the release $tag carries no .mkp; list *.mkp in release_assets and build it with ri-release-mkp" >&2
+            exit 1
+          fi
+          if [ "${#found[@]}" -gt 1 ]; then
+            echo "the release $tag carries more than one .mkp: ${found[*]}" >&2
+            echo "this job uploads one package and cannot tell which" >&2
+            exit 1
+          fi
+          read -r id name <<< "${found[0]}"
+          if ! [[ "$name" =~ ^[A-Za-z0-9._+-]+\.mkp$ ]] || [[ "$name" != *"-$version.mkp" ]]; then
+            echo "unexpected MKP name: ${name@Q}, expected <name>-$version.mkp for $tag" >&2
+            exit 1
+          fi
+          dir="$RUNNER_TEMP/checkmk-exchange"
+          mkdir -p "$dir"
+          gh api -H 'Accept: application/octet-stream' "$api/assets/$id" > "$dir/$name"
+
+          # gh exits 1 on any HTTP error and names the status on stderr; only
+          # a 404 means the file is not in the repository.
+          part="$RUNNER_TEMP/checkmk-exchange.part"
+          fetch_file() {
+            if gh api -H 'Accept: application/vnd.github.raw' \
+                "repos/$GITHUB_REPOSITORY/contents/$1?ref=$HEAD" > "$part" 2> "$part.err"; then
+              mv "$part" "$2"
+            elif grep -q 'HTTP 404' "$part.err"; then
+              echo "$1 is not in $GITHUB_REPOSITORY at $HEAD"
+            else
+              echo "cannot read $1 at $HEAD: $(cat "$part.err")" >&2
+              return 1
+            fi
+          }
+          fetch_file README.md "$dir/README.md"
+          fetch_file .github/repo-infra.json "$dir/repo-infra.json"
+          {
+            echo "mkp=$dir/$name"
+            echo "version=$version"
+            echo "readme=$dir/README.md"
+            echo "config=$dir/repo-infra.json"
+          } >> "$GITHUB_OUTPUT"
+
+      # The library of the commit this piece was loaded from (D33): repo-infra
+      # at the release v2 points at, or the commit under test in repo-infra.
+      - uses: actions/checkout@v7
+        with:
+          repository: ${{ job.workflow_repository }}
+          ref: ${{ job.workflow_sha }}
+          path: .repo-infra
+          sparse-checkout: .github/workflows/lib
+
+      # -I: the script imports only the standard library, never a module from
+      # the working directory.
+      - name: Upload to the Checkmk Exchange
+        env:
+          MKP: ${{ steps.fetch.outputs.mkp }}
+          VERSION: ${{ steps.fetch.outputs.version }}
+          README: ${{ steps.fetch.outputs.readme }}
+          CONFIG: ${{ steps.fetch.outputs.config }}
+          HEAD: ${{ inputs.head }}
+          CHECKMK_EXCHANGE_REMEMBER: ${{ secrets.CHECKMK_EXCHANGE_REMEMBER }}
+          CHECKMK_EXCHANGE_TOTP: ${{ secrets.CHECKMK_EXCHANGE_TOTP }}
+        run: |
+          python3 -I .repo-infra/.github/workflows/lib/checkmk_exchange.py \
+            --mkp "$MKP" --version "$VERSION" --head "$HEAD" \
+            --readme "$README" --config "$CONFIG"
