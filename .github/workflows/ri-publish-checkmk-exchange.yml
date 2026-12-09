@@ -98,8 +98,14 @@ jobs:
           api="repos/$GITHUB_REPOSITORY/releases"
           tag=$(gh api "$api/$RELEASE_ID" --jq .tag_name)
           version="${tag#v}"
-          mapfile -t found < <(gh api --paginate "$api/$RELEASE_ID/assets" \
-            --jq '.[] | select(.name | endswith(".mkp")) | "\(.id) \(.name)"' | sort -k2)
+          # Captured first: a gh failure inside a process substitution would
+          # escape set -e and read as a release without an MKP.
+          list=$(gh api --paginate "$api/$RELEASE_ID/assets" \
+            --jq '.[] | select(.name | endswith(".mkp")) | "\(.id) \(.name)"')
+          found=()
+          if [ -n "$list" ]; then
+            mapfile -t found < <(sort -k2 <<< "$list")
+          fi
           if [ "${#found[@]}" -eq 0 ]; then
             echo "the release $tag carries no .mkp; list *.mkp in release_assets and build it with ri-release-mkp" >&2
             exit 1

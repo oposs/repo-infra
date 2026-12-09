@@ -171,7 +171,7 @@ def test_set_secrets_pass_the_check(tmp_path):
 # come from fixtures, filtered by the real jq; an asset download prints
 # "bytes of <id>"; a contents path asks for the raw file and prints the file of
 # that path under $FIXTURES/contents, or fails as gh does on a 404 ($MISSING
-# replaces the 404 by another status).
+# replaces the 404 by another status); $ASSETS_FAIL makes the asset listing fail.
 GH = r'''
 jq_expr=''; accept=''
 while [ $# -gt 0 ]; do
@@ -194,7 +194,9 @@ case "$path" in
     echo "gh: ${MISSING:-Not Found (HTTP 404)}" >&2
     exit 1 ;;
   */releases/assets/*) printf 'bytes of %s' "${path##*/}"; exit 0 ;;
-  */assets) json="$FIXTURES/assets.json" ;;
+  */assets)
+    if [ -n "${ASSETS_FAIL:-}" ]; then echo "gh: $ASSETS_FAIL" >&2; exit 1; fi
+    json="$FIXTURES/assets.json" ;;
   */releases/*) json="$FIXTURES/release.json" ;;
 esac
 jq -r "$jq_expr" "$json"
@@ -204,7 +206,7 @@ README = "# Ceph\n\nMonitors Ceph.\n"
 CONFIG = '{"checkmk_exchange_icon": "Storage"}\n'
 
 
-def _fetch(tmp_path, assets, tag="v1.2.0", files=None, missing=None):
+def _fetch(tmp_path, assets, tag="v1.2.0", files=None, missing=None, assets_fail=None):
     if shutil.which("jq") is None:
         pytest.skip("jq is not installed")
     fixtures = tmp_path / "fixtures"
@@ -219,6 +221,8 @@ def _fetch(tmp_path, assets, tag="v1.2.0", files=None, missing=None):
     env = {"GH_TOKEN": "t", "RELEASE_ID": "7", "HEAD": "abc123", "FIXTURES": str(fixtures)}
     if missing:
         env["MISSING"] = missing
+    if assets_fail:
+        env["ASSETS_FAIL"] = assets_fail
     proc = _run(tmp_path, FETCH, env, {"gh": GH})
     proc.gh = (fixtures / "gh.log").read_text().split() if (fixtures / "gh.log").exists() else []
     return proc
@@ -257,6 +261,15 @@ def test_a_release_without_exactly_one_mkp_of_its_version_uploads_nothing(
         tmp_path, assets, message):
     proc = _fetch(tmp_path, assets, files={"README.md": README})
     assert proc.returncode == 1 and message in proc.stderr, proc.stderr
+    assert "mkp" not in proc.outputs
+    assert not any("/releases/assets/" in p for p in proc.gh)
+
+
+def test_a_failing_asset_listing_fails_the_fetch_as_itself(tmp_path):
+    proc = _fetch(tmp_path, ["oposs_ceph-1.2.0.mkp"], assets_fail="Server Error (HTTP 502)")
+    assert proc.returncode == 1
+    assert "HTTP 502" in proc.stderr, proc.stderr
+    assert "carries no .mkp" not in proc.stderr
     assert "mkp" not in proc.outputs
     assert not any("/releases/assets/" in p for p in proc.gh)
 
