@@ -6,6 +6,7 @@ loaded from the workflow's own checkout, pinned to job.workflow_sha (D33),
 so a caller never carries a copy.
 """
 
+import argparse
 import base64
 import hashlib
 import hmac
@@ -13,9 +14,12 @@ import html
 import http.client
 import http.cookiejar
 import json
+import os
+import pathlib
 import re
 import secrets
 import struct
+import sys
 import time
 import urllib.error
 import urllib.parse
@@ -349,3 +353,93 @@ class Exchange:
         if not isinstance(pack, dict):
             raise ExchangeError(f"{request} answered without a package")
         return pack
+
+
+DEFAULT_URL = "https://exchange.checkmk.com"
+ICON_KEY = "checkmk_exchange_icon"
+VERSION_STATUS = {0: "awaiting review"}
+
+
+def _icon_error(reason):
+    labels = ", ".join(ICONS)
+    return ExchangeError(
+        f'{reason}; set "{ICON_KEY}" in .github/repo-infra.json to one of: {labels}'
+    )
+
+
+def _icon_of(config_path):
+    """The icon id named by the config file, for a package the Exchange lacks."""
+    config = {}
+    if config_path.is_file():
+        try:
+            config = json.loads(config_path.read_text(encoding="utf-8"))
+        except ValueError:
+            raise ExchangeError(f"{config_path} is not valid JSON") from None
+    label = config.get(ICON_KEY) if isinstance(config, dict) else None
+    if label is None:
+        raise _icon_error("the Exchange has no such package yet and needs an icon for it")
+    if label not in ICONS:
+        raise _icon_error(f'"{label}" is not an icon of the Exchange')
+    return ICONS[label]
+
+
+def _upload(args, env):
+    mkp = pathlib.Path(args.mkp)
+    suffix = f"-{args.version}.mkp"
+    if not mkp.name.endswith(suffix) or len(mkp.name) == len(suffix):
+        raise ExchangeError(f"{mkp.name} is not the MKP of version {args.version}")
+    slug = mkp.name[: -len(suffix)].replace("_", "-")
+    try:
+        mkp.read_bytes()
+    except OSError as error:
+        raise ExchangeError(f"cannot read {mkp}: {error.strerror}") from None
+    remember = env.get("CHECKMK_EXCHANGE_REMEMBER", "")
+    secret = env.get("CHECKMK_EXCHANGE_TOTP", "")
+    exchange = Exchange(env.get("CHECKMK_EXCHANGE_URL") or DEFAULT_URL, remember)
+    exchange.login(secret)
+    pack = exchange.package(slug)
+    built = f"{mkp.name} (built from {args.head})"
+    if pack is None:
+        readme = pathlib.Path(args.readme)
+        text = readme.read_text(encoding="utf-8") if readme.is_file() else ""
+        if not text.strip():
+            raise ExchangeError(
+                f"the Exchange has no package {slug} yet and needs its text from "
+                f"{args.readme}, which is missing or empty"
+            )
+        exchange.create_package(mkp, text, _icon_of(pathlib.Path(args.config)))
+        return (
+            f"{built} uploaded to the Checkmk Exchange as a new package {slug}; "
+            "it waits for review by Checkmk."
+        )
+    for known in pack.get("versions", {}).get("all", []):
+        if known.get("version") == args.version:
+            state = VERSION_STATUS.get(known.get("status"), "already uploaded")
+            return (
+                f"{built} not uploaded again: version {args.version} of {slug} "
+                f"is on the Checkmk Exchange, {state}."
+            )
+    exchange.add_version(pack["id"], mkp)
+    return (
+        f"{built} uploaded to the Checkmk Exchange as a new version of {slug}; "
+        "it waits for review by Checkmk."
+    )
+
+
+def main(argv, env):
+    """Upload the MKP; print the outcome as workflow commands; return the exit code."""
+    parser = argparse.ArgumentParser(description="Upload an MKP to the Checkmk Exchange")
+    for name in ("mkp", "version", "head", "readme", "config"):
+        parser.add_argument("--" + name, required=True)
+    args = parser.parse_args(argv)
+    try:
+        notice = _upload(args, env)
+    except ExchangeError as error:
+        print(f"::error::{error}")
+        return 1
+    print(f"::notice::{notice}")
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main(sys.argv[1:], os.environ))
