@@ -163,6 +163,20 @@ def test_obsolete_and_unknown_keys_are_problems(tmp_path):
     assert ("repo-infra.json", "problem", "colour: not a key repo-infra reads") in found
 
 
+def test_checkmk_exchange_icon_is_a_known_key(tmp_path):
+    found = config(tmp_path, {"version_files": VERSIONS, "checkmk_exchange_icon": "Storage"})
+    assert not [f for f in found if "checkmk_exchange_icon" in f[0] + f[2]]
+    assert not [f for f in found if "not a key repo-infra reads" in f[2]]
+
+
+@pytest.mark.parametrize("value", ["", 11, None, ["Storage"]])
+def test_checkmk_exchange_icon_must_be_a_label(tmp_path, value):
+    found = config(tmp_path, {"version_files": VERSIONS, "checkmk_exchange_icon": value})
+    assert ("checkmk_exchange_icon", "problem",
+            "checkmk_exchange_icon must be the icon's label as the picker on "
+            "exchange.checkmk.com/packages/new shows it, for example \"Storage\"") in found
+
+
 def test_empty_version_files_is_a_problem(tmp_path):
     assert config(tmp_path, {})[0][2].startswith("version_files is empty")
 

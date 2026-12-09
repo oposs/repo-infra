@@ -139,6 +139,29 @@ tarball was uploaded by hand under the same name passes the same way. PAUSE
 mails its indexing report to the account; the job does not see it, so a
 distribution PAUSE accepts but cannot index shows only in that mail.
 
+`ri-publish-checkmk-exchange` (D42) uploads the release's MKP to the Checkmk
+Exchange with the secrets `CHECKMK_EXCHANGE_REMEMBER` and
+`CHECKMK_EXCHANGE_TOTP`. Both are organisation secrets for every `cmk-oposs_*`
+repository, so one account serves them all. The Exchange has no API, and the
+job logs in the way a browser does. `CHECKMK_EXCHANGE_TOTP` is the base32 secret
+of the account's two-factor login. `CHECKMK_EXCHANGE_REMEMBER` is the cookie a
+login with "Remember me" sets: log in on exchange.checkmk.com, open the
+developer tools of the browser, choose Application, Cookies, and copy the
+cookie whose name starts with `remember_web_` as `<name>=<value>`. The cookie
+lasts 400 days, and a logout of the account probably ends it, so nobody logs
+the account out in a browser after copying it. The job fails and names a secret
+that is empty, and fails when the Exchange no longer accepts the cookie; then
+copy a new one.
+
+A plugin the Exchange does not know yet needs `checkmk_exchange_icon` in
+`.github/repo-infra.json`, the icon's label as the picker on
+exchange.checkmk.com/packages/new shows it, for example `"Storage"`, and a
+`README.md`, whose text becomes the description of the new package. Checkmk
+reviews every new version and every new package before the Exchange shows it,
+so a green job means the upload was accepted, not that the version is
+published. A re-run posts nothing the Exchange already holds: a version in
+review or published ends the job with a notice.
+
 ## Preparing a tree before make (D39)
 
 A checkout is not always ready for `make`. A repository with `configure.ac`

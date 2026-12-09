@@ -34,9 +34,10 @@ PieceState = namedtuple("PieceState", "state installed edited")
 CONFIG = ".github/repo-infra.json"
 # What the borrowed release machinery reads (release-pr.yml, lib/*.js), and
 # the exceptions the shape review reads (D32), and the command the pieces run
-# before their first make (D39).
+# before their first make (D39), and the icon label of a new Exchange package (D42).
 KEYS = ("version_files", "release_assets", "release_files", "gitea_packages",
-        "moving_major_tag", "rust", "exceptions", "dependabot", "prepare")
+        "moving_major_tag", "rust", "exceptions", "dependabot", "prepare",
+        "checkmk_exchange_icon")
 OBSOLETE = ("ecosystems", "ci", "ci_local", "publish", "build", "publish_local",
             "release_build", "release_build_local", "answers")
 # D30 removed `skip`; D32 gave its purpose to `exceptions`, keyed by rule id.
@@ -670,6 +671,12 @@ def config_items(repo_root, docs, called=None, note=None):
                                     and config["prepare"].strip()):
         items.append(Item("config", "prepare", "problem",
                           "prepare must be a non-empty shell command, run before make (D39)"))
+    if "checkmk_exchange_icon" in config and not (
+            isinstance(config["checkmk_exchange_icon"], str)
+            and config["checkmk_exchange_icon"].strip()):
+        items.append(Item("config", "checkmk_exchange_icon", "problem",
+                          "checkmk_exchange_icon must be the icon's label as the picker on "
+                          "exchange.checkmk.com/packages/new shows it, for example \"Storage\""))
     if not config.get("version_files"):
         items.append(Item("config", "version_files", "problem",
                           "version_files is empty; Create release PR would bump no file"))

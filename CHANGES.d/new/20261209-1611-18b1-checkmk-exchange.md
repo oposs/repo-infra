@@ -1,0 +1,2 @@
+- `ri-publish-checkmk-exchange` uploads the release's MKP to exchange.checkmk.com, as a new version of the plugin or as a new package, and Checkmk reviews it before the Exchange shows it. It needs the secrets `CHECKMK_EXCHANGE_REMEMBER` and `CHECKMK_EXCHANGE_TOTP`, and a new package also needs the key `checkmk_exchange_icon` in `.github/repo-infra.json`.
+- The job runs after the release is published, so a failed upload leaves the release published and shows as a red job. A re-run uploads nothing the Exchange already holds.
