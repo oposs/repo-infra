@@ -74,6 +74,9 @@ def test_login_sends_the_remember_cookie_unchanged_and_answers_the_challenge(fak
     assert (first["method"], first["path"]) == ("GET", "/")
     assert "x-inertia" not in first["headers"]
     assert REMEMBER in first["headers"]["cookie"].split("; ")
+    assert {r["headers"]["user-agent"] for r in fake.requests} == {
+        "repo-infra ri-publish-checkmk-exchange"
+    }
     [challenge] = posts(fake, "/two-factor/challenge")
     assert challenge["body"] == {"code": exchange.totp(SECRET, START)}
     assert challenge["headers"]["content-type"] == "application/json"
@@ -223,15 +226,22 @@ def test_errors_in_the_answer_become_an_exchange_error(fake, clock, tmp_path):
     assert "mkp: structure invalid" in str(e.value)
 
 
-def test_a_deploy_between_page_and_post_repeats_the_post_once(fake, clock, tmp_path):
+def test_a_deploy_after_the_post_repeats_the_get_and_posts_once(fake, clock, tmp_path):
     fake.packages["oposs-vertiv-ups"] = pack()
     ex = logged_in(fake, clock)
     old = fake.inertia_version
     fake.deploy_once = True
     got = ex.add_version(957, mkp(tmp_path))
-    first, second = posts(fake, "/packages/versions/new")
-    assert first["headers"]["x-inertia-version"] == old
-    assert second["headers"]["x-inertia-version"] == fake.inertia_version != old
+    [post] = posts(fake, "/packages/versions/new")
+    assert post["headers"]["x-inertia-version"] == old
+    inertia_gets = [
+        r for r in fake.requests if r["path"] == "/p/oposs-vertiv-ups" and "x-inertia" in r["headers"]
+    ]
+    assert [r["headers"]["x-inertia-version"] for r in inertia_gets] == [
+        old,
+        fake.inertia_version,
+    ]
+    assert fake.inertia_version != old
     assert [v["version"] for v in got["versions"]["all"]] == ["2.0.0", "1.0.1"]
 
 
@@ -241,8 +251,8 @@ def test_a_second_deploy_is_an_error_not_a_loop(fake, clock, tmp_path):
     fake.deploy_always = True
     with pytest.raises(exchange.ExchangeError) as e:
         ex.add_version(957, mkp(tmp_path))
-    assert "409" in str(e.value)
-    assert len(posts(fake, "/packages/versions/new")) == 2
+    assert str(e.value) == "GET /p/oposs-vertiv-ups answered 409"
+    assert len(posts(fake, "/packages/versions/new")) == 1
 
 
 @pytest.mark.parametrize("broken", [500, 502, "html"])

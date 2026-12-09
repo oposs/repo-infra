@@ -21,6 +21,8 @@ import urllib.error
 import urllib.parse
 import urllib.request
 
+USER_AGENT = "repo-infra ri-publish-checkmk-exchange"
+
 # Icon labels and ids of the upload form (findings section 9).
 ICONS = {
     "Servers": 1,
@@ -135,6 +137,7 @@ class Exchange:
     def _send(self, method, url, headers, body=None):
         """One request; returns status, headers and body, whatever the status."""
         path = urllib.parse.urlsplit(url).path
+        headers = {"User-Agent": USER_AGENT, **headers}
         request = urllib.request.Request(url, data=body, method=method, headers=headers)
         try:
             with self.opener.open(request, timeout=60) as response:
@@ -188,11 +191,12 @@ class Exchange:
         return page
 
     def _inertia_once(self, method, url, body, content_type):
-        """One XHR of the frontend. A 409 means the site was deployed since
-        the last page: read the new asset version and send it once more."""
+        """One XHR of the frontend. Inertia answers a GET with 409 when the
+        site was deployed since the last page: read the new asset version and
+        send the GET once more. A post is never checked, so never repeated."""
         answer = self._send(method, url, self._inertia_headers(content_type), body)
         status, headers, _ = answer
-        if status != 409:
+        if status != 409 or method != "GET":
             return answer
         self._visit(headers.get("X-Inertia-Location") or url)
         return self._send(method, url, self._inertia_headers(content_type), body)

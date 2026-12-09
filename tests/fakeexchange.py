@@ -14,8 +14,10 @@ The tests steer it through attributes:
 - throttle: how many challenge posts answer 429.
 - inertia_version: the asset version; an Inertia request with another one
   gets 409 and X-Inertia-Location.
-- deploy_once: the next post finds a new asset version (a deploy between
-  page and post); deploy_always: every post does.
+- deploy_once: the site is deployed right after the next post, so the GET
+  that follows its 302 carries a stale asset version; deploy_always: the site
+  is deployed before every Inertia request. As Inertia does, only a GET is
+  checked against the asset version.
 - packages: slug -> pack, as props.pack of /p/<slug> shows it to the owner.
 - upload_errors: props.errors of the answer to the next upload.
 - broken: 500, 502 or "html": every request answers that status, or 200 with
@@ -175,12 +177,14 @@ class FakeExchange:
         if handler.command == "POST":
             if headers.get("x-xsrf-token") != session["xsrf"]:
                 return answer.send(419, b"<html>Page Expired</html>")
-            if self.deploy_once or self.deploy_always:
-                self.deploy_once = False
-                self.inertia_version = "deploy%d" % next(self._deploys)
-        if inertia and headers.get("x-inertia-version") != self.inertia_version:
-            location = path if handler.command == "GET" else "/"
-            return answer.send(409, b"", {"X-Inertia-Location": self.url + location})
+        if inertia and self.deploy_always:
+            self.inertia_version = "deploy%d" % next(self._deploys)
+        if inertia and handler.command == "GET":
+            if headers.get("x-inertia-version") != self.inertia_version:
+                return answer.send(409, b"", {"X-Inertia-Location": self.url + path})
+        if handler.command == "POST" and self.deploy_once:
+            self.deploy_once = False
+            self.inertia_version = "deploy%d" % next(self._deploys)
 
         route = (handler.command, path)
         if route == ("POST", "/two-factor/challenge"):
