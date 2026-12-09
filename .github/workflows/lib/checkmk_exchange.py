@@ -551,10 +551,10 @@ def _adapt(text, blob):
 
 
 ADAPTED = {
-    "images": "images made links",
-    "links": "relative links made absolute",
-    "autolinks": "autolinks made links",
-    "tags": "tags escaped",
+    "images": ("image made a link", "images made links"),
+    "links": ("relative link made absolute", "relative links made absolute"),
+    "autolinks": ("autolink made a link", "autolinks made links"),
+    "tags": ("tag escaped", "tags escaped"),
 }
 
 
@@ -624,7 +624,7 @@ def _upload(args, env):
         adapted, counts = _adapt(text, f"{repository}/blob/{args.head}/")
         description, cut = _description(adapted, f"{repository}#readme")
         exchange.create_package(mkp, description, _icon_of(pathlib.Path(args.config)))
-        changes = [f"{n} {ADAPTED[k]}" for k, n in counts.items() if n]
+        changes = [f"{n} {ADAPTED[k][n > 1]}" for k, n in counts.items() if n]
         shortened = ""
         if changes:
             shortened = f", README.md adapted for the Exchange ({', '.join(changes)})"

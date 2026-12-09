@@ -1,8 +1,8 @@
 # Checkmk plugins: the upload to the Checkmk Exchange
 
 Date: 2026-12-09
-Status: design, approved approach, revised after the browser exploration;
-not built
+Status: built and proved on two plugins (2026-12-09); the README
+adaptation and the login start page were added during the proof
 Decision: D42 (a publish piece that uploads the MKP of a published release to
 the Checkmk Exchange; changes nothing in the release flow of D28 and nothing in
 an existing piece)
@@ -220,6 +220,30 @@ its package.
 
 The proof records each run, the Exchange's answer and the package page once
 Checkmk accepted the upload.
+
+Recorded 2026-12-09. The releases `cmk-oposs_zpool_iostat` v0.5.0 (release
+id 475893386, commit 1202ebc) and `cmk-oposs_bgp_mon` v1.4.0 (release id
+475893557, commit 2671357) went out through the normal flow, the caller at
+`@feat/checkmk-exchange`. A re-run of a release run reuses the repo-infra
+commit of its first attempt (`job.workflow_sha`), so each fix was proved
+with a temporary branch `proof/checkmk-exchange` in the plugin repository,
+whose workflow calls the piece on push for the existing release.
+
+| Run | Repository | repo-infra | Answer |
+|---|---|---|---|
+| 48418173638 | zpool_iostat, release run | c66b186 | "the remember cookie ... no longer logs in": login started on the public `/` |
+| 48418195931 | bgp_mon, release run | c66b186 | the same |
+| 48419107092 | zpool_iostat, proof branch | cbc666b | the same, login now on `/packages/new` |
+| 48419387475 | zpool_iostat, proof branch | 523248b | "... (the Exchange answered GET with its login page)": the stored cookie was dead; the owner stored a new one at 22:30:56Z |
+| 48421101013 | zpool_iostat, proof branch | 523248b | "uploaded ... as a new version of oposs-zpool-iostat; it waits for review by Checkmk." |
+| 48421101013, attempt 2 | zpool_iostat, proof branch | 523248b | "not uploaded again: version 0.5.0 of oposs-zpool-iostat is on the Checkmk Exchange, awaiting review." |
+| 48421293188 | bgp_mon, proof branch | 523248b | "The description field must not be greater than 5000 characters." (README 5294) |
+| 48422203143 | bgp_mon, proof branch | dae0f9d | "The description field contains Markdown that is not allowed." |
+| 48423262215 | bgp_mon, proof branch | 22afb56 | "uploaded ... as a new package oposs-bgp-mon, README.md adapted for the Exchange (2 images made links, 3 relative links made absolute, 1 autolinks made links), README.md cut at a heading to 4892 of 5583 characters" |
+| 48423262215, attempt 2 | bgp_mon, proof branch | 22afb56 | "not uploaded again: version 1.4.0 of oposs-bgp-mon is on the Checkmk Exchange, awaiting review." |
+
+Not yet seen: the package pages after Checkmk's review, and the rendering
+of the adapted text on the Exchange.
 
 ## Left to the builder
 

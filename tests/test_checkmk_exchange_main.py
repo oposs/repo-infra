@@ -269,6 +269,11 @@ def test_autolinks_become_links_and_raw_tags_text(fake, tmp_path, capsys):
     assert "2 autolinks made links" in out and "2 tags escaped" in out
 
 
+def test_one_change_is_named_in_the_singular(fake, tmp_path, capsys):
+    created_text(fake, tmp_path, "# Ceph\n\nMail <tobi@oetiker.ch>.\n")
+    assert "(1 autolink made a link)" in capsys.readouterr().out
+
+
 def test_code_is_left_alone(fake, tmp_path, capsys):
     readme = "# Ceph\n\nRun `cat <file>` or:\n\n```sh\necho <x> ![a](b) [c](d)\n```\n"
     assert created_text(fake, tmp_path, readme) == readme
