@@ -159,7 +159,7 @@ def test_a_login_page_after_the_login_names_the_cookie(fake, clock):
     fake.sessions.clear()
     with pytest.raises(exchange.ExchangeError) as e:
         ex.package("oposs-ceph")
-    assert str(e.value) == exchange.DEAD_COOKIE
+    assert str(e.value) == exchange.DEAD_COOKIE + " (the Exchange answered GET with its login page)"
     assert fake.requests[-1]["path"] == "/login"
 
 

@@ -221,7 +221,7 @@ class Exchange:
         if not isinstance(page, dict) or not isinstance(page.get("props"), dict):
             raise ExchangeError(f"{method} {path} answered {status} without an Inertia page")
         if _where(page) == "/login":
-            raise ExchangeError(DEAD_COOKIE)
+            raise ExchangeError(f"{DEAD_COOKIE} (the Exchange answered {method} with its login page)")
         return page
 
     def _inertia_once(self, method, url, body, content_type):
@@ -292,7 +292,10 @@ class Exchange:
                 # After the challenge the site goes back to a page of its
                 # choice; it shows the account once the login is done.
                 if not _user(page):
-                    raise ExchangeError(DEAD_COOKIE)
+                    raise ExchangeError(
+                        f"{DEAD_COOKIE} (the Exchange answered with {_where(page) or 'a page'}, "
+                        "showing no account)"
+                    )
                 return
             tries = refused + throttled
             if tries:
