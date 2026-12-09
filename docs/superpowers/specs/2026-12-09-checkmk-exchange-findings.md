@@ -362,3 +362,16 @@ with the Inertia headers (logged in, and without login via curl):
 without the Inertia headers:
 -> 404  Content-Type: text/html; charset=UTF-8
 ```
+
+## 10. Seen in the proof runs
+
+2026-12-09, from the jobs of the proof (run ids in the design under Proof).
+
+- The home page `/` with a live remember cookie neither leads to
+  `/two-factor` nor shows `props.auth.user`; a script cannot tell a live
+  cookie from a dead one there. `/packages/new` leads an anonymous visitor
+  to `/login` (checked with `curl`) and a remembered one to `/two-factor`.
+  The reload in section 1 was of a page that needs the login.
+- `POST /packages/new` with a description of 5294 characters answered
+  `errors.description` = "The description field must not be greater than
+  5000 characters." No package was created.

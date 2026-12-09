@@ -41,6 +41,8 @@ def run(fake, tmp_path, name="oposs_zpool_iostat-0.4.2.mkp", version="0.4.2", re
         "CHECKMK_EXCHANGE_REMEMBER": REMEMBER,
         "CHECKMK_EXCHANGE_TOTP": SECRET,
         "CHECKMK_EXCHANGE_URL": fake.url,
+        "GITHUB_SERVER_URL": "https://github.com",
+        "GITHUB_REPOSITORY": "oposs/cmk-oposs_ceph",
     }
     argv = [
         "--mkp", str(mkp), "--version", version, "--head", HEAD,
@@ -177,3 +179,53 @@ def test_no_secret_appears_in_any_output(fake, tmp_path, capsys):
     for post in fake.requests:
         if post["path"] == "/two-factor/challenge" and post["body"]:
             assert post["body"]["code"] not in shown
+
+
+REPO_URL = "https://github.com/oposs/cmk-oposs_ceph#readme"
+ICON = {"checkmk_exchange_icon": "Storage"}
+
+
+def section(title, size):
+    """A README section of exactly size characters."""
+    head = f"## {title}\n\n"
+    return head + "x" * (size - len(head) - 1) + "\n"
+
+
+def test_a_readme_of_the_limit_is_sent_whole(fake, tmp_path, capsys):
+    readme = "# Ceph\n\n" + section("A", 5000 - len("# Ceph\n\n"))
+    assert len(readme) == 5000
+    assert run(fake, tmp_path, "oposs_ceph-1.0.0.mkp", "1.0.0", readme, ICON) == 0
+    [post] = uploads(fake)
+    assert post["body"]["description"] == readme
+    assert "cut" not in capsys.readouterr().out
+
+
+def test_a_long_readme_is_cut_at_the_last_heading_that_fits(fake, tmp_path, capsys):
+    readme = "# Ceph\n\n" + section("A", 2000) + section("B", 2000) + section("C", 2000)
+    assert run(fake, tmp_path, "oposs_ceph-1.0.0.mkp", "1.0.0", readme, ICON) == 0
+    [post] = uploads(fake)
+    sent = post["body"]["description"]
+    kept = ("# Ceph\n\n" + section("A", 2000) + section("B", 2000)).rstrip()
+    assert sent == kept + f"\n\nThe full README is at {REPO_URL}.\n"
+    assert len(sent) <= 5000
+    out = capsys.readouterr().out
+    assert f"README.md cut at a heading to {len(sent)} of {len(readme)} characters" in out
+    assert "as a new package oposs-ceph" in out
+
+
+def test_a_heading_inside_a_code_block_is_no_place_to_cut(fake, tmp_path, capsys):
+    block = "## Setup\n\n```sh\n" + "y" * 2500 + "\n## not a heading\n" + "y" * 2500 + "\n```\n"
+    readme = "# Ceph\n\n" + section("A", 1000) + block + section("C", 3000)
+    assert run(fake, tmp_path, "oposs_ceph-1.0.0.mkp", "1.0.0", readme, ICON) == 0
+    [post] = uploads(fake)
+    sent = post["body"]["description"]
+    assert sent.startswith(("# Ceph\n\n" + section("A", 1000)).rstrip() + "\n\nThe full README")
+
+
+def test_a_first_section_too_long_to_cut_is_refused(fake, tmp_path, capsys):
+    readme = "# Ceph\n\n" + "z" * 6000 + "\n" + section("B", 100)
+    assert run(fake, tmp_path, "oposs_ceph-1.0.0.mkp", "1.0.0", readme, ICON) == 1
+    out = capsys.readouterr().out
+    assert out.startswith("::error::")
+    assert "5000" in out and "README.md" in out
+    assert uploads(fake) == []

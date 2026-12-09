@@ -221,7 +221,9 @@ class Exchange:
         if not isinstance(page, dict) or not isinstance(page.get("props"), dict):
             raise ExchangeError(f"{method} {path} answered {status} without an Inertia page")
         if _where(page) == "/login":
-            raise ExchangeError(f"{DEAD_COOKIE} (the Exchange answered {method} with its login page)")
+            raise ExchangeError(
+                f"{DEAD_COOKIE} (the Exchange answered {method} with its login page)"
+            )
         return page
 
     def _inertia_once(self, method, url, body, content_type):
@@ -437,6 +439,12 @@ def command(kind, message):
 DEFAULT_URL = "https://exchange.checkmk.com"
 ICON_KEY = "checkmk_exchange_icon"
 VERSION_STATUS = {0: "awaiting review"}
+# The longest package text the Exchange takes, in characters: "The
+# description field must not be greater than 5000 characters." (the first
+# bgp_mon upload, a README of 5294 characters).
+DESCRIPTION_LIMIT = 5000
+HEADING = re.compile(r" {0,3}#{1,6}(\s|$)")
+FENCE = re.compile(r" {0,3}(```|~~~)")
 
 
 def _icon_error(reason):
@@ -470,6 +478,33 @@ def _read_text(path):
         raise ExchangeError(f"{path} is not UTF-8 text") from None
     except OSError as error:
         raise ExchangeError(f"cannot read {path}: {error.strerror}") from None
+
+
+def _description(text, link):
+    """The package text from README.md: whole when it fits the Exchange,
+    else cut before the last heading that leaves room for a line linking the
+    full README. Returns the text and whether it was cut."""
+    if len(text) <= DESCRIPTION_LIMIT:
+        return text, False
+    note = f"\n\nThe full README is at {link}.\n"
+    cut = None
+    fenced = False
+    position = 0
+    for line in text.splitlines(keepends=True):
+        if FENCE.match(line):
+            fenced = not fenced
+        elif not fenced and position and HEADING.match(line):
+            if len(text[:position].rstrip()) + len(note) > DESCRIPTION_LIMIT:
+                break
+            cut = position
+        position += len(line)
+    if cut is None:
+        raise ExchangeError(
+            f"README.md has {len(text)} characters, the Exchange takes at most "
+            f"{DESCRIPTION_LIMIT} for the text of a new package, and no heading in it "
+            "comes early enough to cut there; shorten its first section"
+        )
+    return text[:cut].rstrip() + note, True
 
 
 def _versions(pack, slug):
@@ -506,9 +541,17 @@ def _upload(args, env):
                 f"the Exchange has no package {slug} yet and needs its text from "
                 f"{args.readme}, which is missing or empty"
             )
-        exchange.create_package(mkp, text, _icon_of(pathlib.Path(args.config)))
+        server = env.get("GITHUB_SERVER_URL") or "https://github.com"
+        link = f"{server}/{env.get('GITHUB_REPOSITORY', '')}#readme"
+        description, cut = _description(text, link)
+        exchange.create_package(mkp, description, _icon_of(pathlib.Path(args.config)))
+        shortened = (
+            f", with README.md cut at a heading to {len(description)} of {len(text)} characters"
+            if cut
+            else ""
+        )
         return (
-            f"{built} uploaded to the Checkmk Exchange as a new package {slug}; "
+            f"{built} uploaded to the Checkmk Exchange as a new package {slug}{shortened}; "
             "it waits for review by Checkmk."
         )
     for known in _versions(pack, slug):

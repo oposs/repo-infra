@@ -23,7 +23,9 @@
 # Takes the one .mkp of the release and uploads it as a new version of its
 # package on the Exchange, or as a new package with the text of README.md and
 # the icon of checkmk_exchange_icon, both read at the release commit, when the
-# Exchange has no package of that name yet. Checkmk reviews every new version
+# Exchange has no package of that name yet. A README.md over the Exchange's
+# 5000 characters is cut at a heading and ends with a link to the full one.
+# Checkmk reviews every new version
 # and package before the Exchange shows it.
 #
 # The job runs after finalize, not before it: the Exchange has no API, and the

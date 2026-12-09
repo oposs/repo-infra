@@ -92,7 +92,7 @@ release is published by the time the job runs.
 1. Fetch the release's tag and its one `*.mkp` through the API, by asset id;
    refuse none, more than one, and a name other than `<name>-<version>.mkp`
    with the tag's version, as `ri-publish-cpan` does for its tarball.
-2. Log in: `GET /` with the remember cookie; on `/two-factor`, post a code
+2. Log in: `GET /packages/new` with the remember cookie; on `/two-factor`, post a code
    computed from `CHECKMK_EXCHANGE_TOTP`. Landing on `/login` fails with
    "the remember cookie no longer logs in; log in on exchange.checkmk.com with
    Remember me and store the new cookie in CHECKMK_EXCHANGE_REMEMBER". The
@@ -106,6 +106,7 @@ release is published by the time the job runs.
 6. No package of that slug: post `POST /packages/new` with `package_id=""`,
    the MKP, `description` from the release commit's `README.md` and `icon`
    from the key `checkmk_exchange_icon` of `.github/repo-infra.json`.
+   A README over 5000 characters is cut first (see New packages).
 7. Non-empty `props.errors` fails and prints them; success writes a notice
    that the version or the package waits for review by Checkmk.
 
@@ -120,16 +121,25 @@ message says which of the answers it saw (designer's ruling after the final
 review; a reused code and throttling were not observed, to avoid locking the
 shared account).
 
-**Dead cookie.** The script requires `auth.user` on the page where the login
-ends. A dead cookie leaves the visit anonymous on the public home page, and the
-job fails with the message of step 2. An answer that lands on `/login` gives
-the same message.
+**Dead cookie.** The login starts on `/packages/new`, a page that needs the
+login: a live cookie leads from it to `/two-factor`, a dead one to `/login`,
+and `/login` fails with the message of step 2, followed by "(the Exchange
+answered GET with its login page)". The script also requires `auth.user` on
+the page where the login ends. The first design started on the public home
+page `/`, which answers a live cookie and a dead one alike, with no user until
+the two-factor login is done; the first proof run failed there (see Proof).
 
 **New packages.** The Exchange takes the package name from the MKP's `title`
 and the website from its `download_url`; the upload adds the text and the
 icon. The text is `README.md` at the release commit, read through the API,
 as it stands (designer's call: the README already describes the plugin, and
-the Exchange renders Markdown). The icon is `checkmk_exchange_icon` in
+the Exchange renders Markdown). The Exchange takes at most 5000 characters
+("The description field must not be greater than 5000 characters.", seen in
+the proof); 6 of the 16 oposs plugin READMEs are longer. A longer README is cut
+before the last heading (outside code blocks) that leaves room for a closing
+line "The full README is at <server>/<repository>#readme." (owner's ruling
+2026-12-09). A README whose first heading already comes too late fails and
+says so. The notice names the cut length. The icon is `checkmk_exchange_icon` in
 `.github/repo-infra.json`, the icon's label as the picker on
 `/packages/new` shows it, for example `"Storage"`. The site builds the list
 into its JavaScript (`icons-*.js`, ids 1 to 25, findings section 9), not into

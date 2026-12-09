@@ -60,6 +60,7 @@ SCRIPT = (
 
 SESSION = "checkmk_exchange_session"
 INVALID = "Your code is invalid"
+DESCRIPTION_TOO_LONG = "The description field must not be greater than 5000 characters."
 USER = {
     "name": "OETIKER+PARTNER AG",
     "two_fa": {"set": True, "requested": False, "available": True, "confirm_seconds": 0},
@@ -270,6 +271,11 @@ class FakeExchange:
             back = "/packages/%s/versions/new" % pack["url_slug"]
         if self.upload_errors:
             session["errors"], self.upload_errors = self.upload_errors, None
+            return answer.redirect(back)
+        # The limit the site answered the first bgp_mon upload with
+        # (oposs/cmk-oposs_bgp_mon run 48421293188, a README of 5294 characters).
+        if new and len(fields["description"]) > 5000:
+            session["errors"] = {"description": [DESCRIPTION_TOO_LONG]}
             return answer.redirect(back)
         if new:
             slug = name.replace("_", "-")
