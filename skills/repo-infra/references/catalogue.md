@@ -685,6 +685,43 @@ tarball:
 
 ## Publish: called from release-publish.yml
 
+### ri-publish-checkmk-exchange
+
+Called as `oposs/repo-infra/.github/workflows/ri-publish-checkmk-exchange.yml@v2`.
+
+**Purpose:** Upload the release's MKP to the Checkmk Exchange (exchange.checkmk.com) (D42).
+
+**Choose it when:** The repository is a Checkmk plugin released with ri-release-mkp.
+
+**The repository supplies:** The secrets CHECKMK_EXCHANGE_REMEMBER and CHECKMK_EXCHANGE_TOTP; for a plugin not yet on the Exchange, the icon label checkmk_exchange_icon in .github/repo-infra.json and a README.md; one `*.mkp` named <name>-<version>.mkp on the release, built by ri-release-mkp.
+
+| Input | Type | Required | Default | Description |
+|---|---|---|---|---|
+| `release_id` | string | yes |  | The release holding the MKP, from ri-publish-tag. |
+| `head` | string | yes |  | The commit the release was built from, from ri-publish-tag; README.md and .github/repo-infra.json are read there. |
+
+| Secret | Required | Description |
+|---|---|---|
+| `CHECKMK_EXCHANGE_REMEMBER` | yes | The remember cookie of the Exchange account as <name>=<value>, from a browser login with "Remember me". The job fails and names it when it is empty. |
+| `CHECKMK_EXCHANGE_TOTP` | yes | The base32 secret of the account's two-factor login. The job fails and names it when it is empty. |
+
+**Permissions it needs:** contents: read
+
+```yaml
+checkmk-exchange:
+  needs: [publish, finalize]
+  if: needs.publish.outputs.release_id != ''
+  uses: oposs/repo-infra/.github/workflows/ri-publish-checkmk-exchange.yml@v2
+  permissions:
+    contents: read
+  with:
+    release_id: ${{ needs.publish.outputs.release_id }}
+    head: ${{ needs.publish.outputs.head }}
+  secrets:
+    CHECKMK_EXCHANGE_REMEMBER: ${{ secrets.CHECKMK_EXCHANGE_REMEMBER }}
+    CHECKMK_EXCHANGE_TOTP: ${{ secrets.CHECKMK_EXCHANGE_TOTP }}
+```
+
 ### ri-publish-cpan
 
 Called as `oposs/repo-infra/.github/workflows/ri-publish-cpan.yml@v2`.

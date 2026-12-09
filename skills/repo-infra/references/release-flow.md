@@ -228,6 +228,13 @@ before publishing, because ordering cannot report its own absence and an
 assertion can. The same holds for `ci-passed` in `ci.yml`: it needs every other
 job, and `check` verifies it.
 
+`ri-publish-checkmk-exchange` is the exception to that list: it `needs:`
+`finalize`, so it uploads only a release GitHub has published. The Exchange has
+no API and the upload copies what a browser does, so a change to the site can
+fail the job on a day when the plugin is fine. A failure leaves the GitHub
+release published and shows as a red job; re-run it after the fix. The re-run
+uploads nothing the Exchange already holds.
+
 ## repo-infra's own release
 
 repo-infra releases through the same `release-pr.yml` and `release-publish.yml`,
