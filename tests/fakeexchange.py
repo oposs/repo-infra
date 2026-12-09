@@ -9,9 +9,13 @@ request and as HTML with data-page otherwise.
 The tests steer it through attributes:
 
 - remember: the remember cookie as name=value; remember_valid: whether it
-  still logs in (otherwise GET / serves the public home page with auth.user
-  null, and other pages lead to /login). Every page carries props.auth.user:
-  the account once the cookie has logged in, null before.
+  still logs in. GET / is the public home page whatever the cookie: it never
+  leads to /two-factor, and with a live cookie it too shows auth.user null
+  until the two-factor login is done. Every other page leads to /login with a
+  dead cookie and to /two-factor with a live one. Every page carries
+  props.auth.user: the account once the two-factor login is done, null
+  before. The first proof run (oposs/cmk-oposs_zpool_iostat run 48418173638)
+  failed because the fake used to send a live cookie from / to /two-factor.
 - codes_refused: how many challenge posts answer "Your code is invalid".
 - challenge_errors: props.errors of the answer to the next challenge post,
   instead of a login (a message other than "Your code is invalid").
@@ -215,7 +219,7 @@ class FakeExchange:
             return answer.send(405, b"")
         if path == "/login":
             return answer.page("auth/login", path, inertia)
-        if not session["remembered"] and path == "/":
+        if path == "/" and not session["two_fa"]:
             return answer.page("home", path, inertia)
         if not session["remembered"]:
             return answer.redirect("/login")
@@ -311,7 +315,7 @@ class Answer:
             "component": component,
             "props": {
                 "errors": props.pop("errors", {}),
-                "auth": {"user": USER if self.session["remembered"] else None},
+                "auth": {"user": USER if self.session["two_fa"] else None},
                 "flash": None,
                 **props,
             },

@@ -91,6 +91,9 @@ LOGIN_DEADLINE = 11 * 60
 # How many redirects one request may lead through.
 MAX_REDIRECTS = 5
 
+# The first page of the login; it needs a logged-in account.
+LOGIN_PAGE = "/packages/new"
+
 INVALID_CODE = "Your code is invalid"
 
 DEAD_COOKIE = (
@@ -276,12 +279,18 @@ class Exchange:
     def login(self, totp_secret):
         """Restore the login from the remember cookie and answer the
         two-factor prompt, waiting for a fresh code when one is refused."""
-        page = self._visit("/")
+        # A page that needs the login: a live cookie leads from it to
+        # /two-factor, a dead one to /login. The home page / is public and
+        # answers both the same way, with no user until the two-factor login
+        # is done; the first proof run (cmk-oposs_zpool_iostat v0.5.0) took a
+        # live cookie for a dead one there.
+        page = self._visit(LOGIN_PAGE)
         start = self.clock()
         refused = throttled = 0
         while True:
             if _where(page) != "/two-factor":
-                # An anonymous visitor gets the public home page.
+                # After the challenge the site goes back to a page of its
+                # choice; it shows the account once the login is done.
                 if not _user(page):
                     raise ExchangeError(DEAD_COOKIE)
                 return

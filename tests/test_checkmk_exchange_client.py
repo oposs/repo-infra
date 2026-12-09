@@ -84,7 +84,7 @@ def pack(pid=957, slug="oposs-vertiv-ups", versions=((2080, "1.0.1", 1),)):
 def test_login_sends_the_remember_cookie_unchanged_and_answers_the_challenge(fake, clock):
     client(fake, clock).login(SECRET)
     first = fake.requests[0]
-    assert (first["method"], first["path"]) == ("GET", "/")
+    assert (first["method"], first["path"]) == ("GET", "/packages/new")
     assert "x-inertia" not in first["headers"]
     assert REMEMBER in first["headers"]["cookie"].split("; ")
     assert {r["headers"]["user-agent"] for r in fake.requests} == {
@@ -131,8 +131,26 @@ def test_a_dead_remember_cookie_names_the_secret_and_the_fix(fake, clock):
     assert "Remember me" in message
     assert "eyJ" not in message
     assert posts(fake, "/two-factor/challenge") == []
-    # The cookie is dead, so GET / serves the public home page, not /login.
-    assert [(r["method"], r["path"]) for r in fake.requests] == [("GET", "/")]
+    assert [(r["method"], r["path"]) for r in fake.requests] == [
+        ("GET", "/packages/new"),
+        ("GET", "/login"),
+    ]
+
+
+def test_the_public_home_page_does_not_decide_the_login(fake, clock):
+    # A live cookie on / gets the public page with no user, as a dead one
+    # does; the login starts on a page that needs it.
+    import json
+    import re
+    import urllib.request
+
+    request = urllib.request.Request(fake.url + "/", headers={"Cookie": REMEMBER})
+    with urllib.request.urlopen(request) as response:
+        body = response.read().decode()
+    page = json.loads(exchange.html.unescape(re.search(r'data-page="([^"]*)"', body).group(1)))
+    assert page["url"] == "/" and page["props"]["auth"]["user"] is None
+    client(fake, clock).login(SECRET)
+    assert fake.logged_in()
 
 
 def test_a_login_page_after_the_login_names_the_cookie(fake, clock):
@@ -405,5 +423,5 @@ def test_an_unreachable_exchange_is_one_error_line(clock):
     server.stop()
     with pytest.raises(exchange.ExchangeError) as e:
         client(server, clock).login(SECRET)
-    assert str(e.value).startswith("GET / failed: ")
+    assert str(e.value).startswith("GET /packages/new failed: ")
     assert "\n" not in str(e.value)
