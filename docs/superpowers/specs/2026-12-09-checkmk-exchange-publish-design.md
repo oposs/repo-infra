@@ -110,11 +110,20 @@ release is published by the time the job runs.
    that the version or the package waits for review by Checkmk.
 
 **Releases at the same time.** All repositories log in with one account and
-one TOTP secret, and a "release all" runs many jobs in the same minute. The
-script waits for the next 30-second window and tries again when the challenge
-answers "Your code is invalid" or the site answers 429, up to five times, and
-says in its message which of the two it saw (designer's call; a reused code
-and throttling were not observed, to avoid locking the shared account).
+one TOTP secret, and a "release all" runs many jobs in the same minute. A
+refused code ("Your code is invalid") or a 429 makes the script wait for the
+next 30-second window plus 0 to 3 random extra windows, so the jobs spread out
+instead of meeting in the same window again. It tries up to 20 times and starts
+no try later than 11 minutes after the first, within the job's 15 minutes. Any
+other error on the two-factor page ends the job with the site's text. Its
+message says which of the answers it saw (designer's ruling after the final
+review; a reused code and throttling were not observed, to avoid locking the
+shared account).
+
+**Dead cookie.** The script requires `auth.user` on the page where the login
+ends. A dead cookie leaves the visit anonymous on the public home page, and the
+job fails with the message of step 2. An answer that lands on `/login` gives
+the same message.
 
 **New packages.** The Exchange takes the package name from the MKP's `title`
 and the website from its `download_url`; the upload adds the text and the
