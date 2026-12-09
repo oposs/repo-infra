@@ -16,6 +16,7 @@ import http.cookiejar
 import json
 import os
 import pathlib
+import random
 import re
 import secrets
 import struct
@@ -78,9 +79,25 @@ def totp(secret, at):
 
 
 # How often the two-factor login is tried before the job gives up. All
-# repositories share one account, so a "release all" can reuse a code or
-# meet the site's throttle; each try waits for the next 30 s window.
-ATTEMPTS = 5
+# repositories share one account, so a "release all" (up to 16 jobs) can
+# reuse a code or meet the site's throttle. Each try waits for the next 30 s
+# window plus 0 to EXTRA_WINDOWS more, drawn at random so that the jobs
+# spread out; LOGIN_DEADLINE ends the tries 11 minutes after the first, well
+# inside the job's 15-minute timeout.
+ATTEMPTS = 20
+EXTRA_WINDOWS = 3
+LOGIN_DEADLINE = 11 * 60
+
+# How many redirects one request may lead through.
+MAX_REDIRECTS = 5
+
+INVALID_CODE = "Your code is invalid"
+
+DEAD_COOKIE = (
+    "the remember cookie in CHECKMK_EXCHANGE_REMEMBER no longer logs in; "
+    "log in on exchange.checkmk.com with Remember me and store the new "
+    "cookie in CHECKMK_EXCHANGE_REMEMBER"
+)
 
 DATA_PAGE = re.compile(r'data-page="([^"]*)"')
 
@@ -96,11 +113,12 @@ class Exchange:
     """A logged-in session on the Exchange, spoken the way its frontend does.
 
     remember is the CHECKMK_EXCHANGE_REMEMBER secret, <name>=<value> of the
-    remember_web_* cookie. clock and sleep are time.time and time.sleep,
-    replaced in the tests.
+    remember_web_* cookie. clock and sleep are time.time and time.sleep, rng
+    a random.Random for the extra windows of the two-factor tries; the tests
+    replace all three.
     """
 
-    def __init__(self, base, remember, *, clock=time.time, sleep=time.sleep):
+    def __init__(self, base, remember, *, clock=time.time, sleep=time.sleep, rng=None):
         name, eq, value = remember.strip().partition("=")
         if not eq or not name or not value:
             raise ExchangeError(
@@ -109,9 +127,15 @@ class Exchange:
         self.base = base.rstrip("/")
         self.clock = clock
         self.sleep = sleep
+        self.rng = rng if rng is not None else random.Random()
         self.version = None
         parts = urllib.parse.urlsplit(self.base)
-        self.jar = http.cookiejar.CookieJar()
+        # Cookies, the remember cookie first, go to the exact host only,
+        # never to a subdomain of it.
+        policy = http.cookiejar.DefaultCookiePolicy(
+            strict_ns_domain=http.cookiejar.DefaultCookiePolicy.DomainStrictNonDomain
+        )
+        self.jar = http.cookiejar.CookieJar(policy)
         self.jar.set_cookie(
             http.cookiejar.Cookie(
                 version=0,
@@ -166,7 +190,7 @@ class Exchange:
         """A plain GET, as a browser loads a page: follows redirects and
         reads the Inertia page, and with it the asset version, from the HTML."""
         url = self._url(location)
-        for _ in range(ATTEMPTS):
+        for _ in range(MAX_REDIRECTS):
             status, headers, body = self._send(
                 "GET", url, {"Accept": "text/html, application/xhtml+xml"}
             )
@@ -186,12 +210,15 @@ class Exchange:
             page = self._page(page, "GET", path, status)
             self.version = page.get("version")
             return page
-        raise ExchangeError(f"GET {location} redirected more than {ATTEMPTS} times")
+        raise ExchangeError(f"GET {location} redirected more than {MAX_REDIRECTS} times")
 
     @staticmethod
     def _page(page, method, path, status):
+        """The Inertia page, checked; a login page means the cookie is dead."""
         if not isinstance(page, dict) or not isinstance(page.get("props"), dict):
             raise ExchangeError(f"{method} {path} answered {status} without an Inertia page")
+        if _where(page) == "/login":
+            raise ExchangeError(DEAD_COOKIE)
         return page
 
     def _inertia_once(self, method, url, body, content_type):
@@ -223,7 +250,8 @@ class Exchange:
         Returns the final status and the Inertia page; None for a status in
         accept that carries no page (429)."""
         url = self._url(location)
-        for _ in range(ATTEMPTS):
+        first = method
+        for _ in range(MAX_REDIRECTS):
             status, headers, data = self._inertia_once(method, url, body, content_type)
             path = urllib.parse.urlsplit(url).path
             if status in (301, 302, 303):
@@ -241,7 +269,7 @@ class Exchange:
                     f"{method} {path} answered {status} without an Inertia page"
                 ) from None
             return status, self._page(page, method, path, status)
-        raise ExchangeError(f"{method} {location} redirected more than {ATTEMPTS} times")
+        raise ExchangeError(f"{first} {location} redirected more than {MAX_REDIRECTS} times")
 
     # What the job does.
 
@@ -249,21 +277,23 @@ class Exchange:
         """Restore the login from the remember cookie and answer the
         two-factor prompt, waiting for a fresh code when one is refused."""
         page = self._visit("/")
+        start = self.clock()
         refused = throttled = 0
         while True:
-            where = urllib.parse.urlsplit(page.get("url", "")).path
-            if where == "/login":
-                raise ExchangeError(
-                    "the remember cookie in CHECKMK_EXCHANGE_REMEMBER no longer logs in; "
-                    "log in on exchange.checkmk.com with Remember me and store the new "
-                    "cookie in CHECKMK_EXCHANGE_REMEMBER"
-                )
-            if where != "/two-factor":
+            if _where(page) != "/two-factor":
+                # An anonymous visitor gets the public home page.
+                if not _user(page):
+                    raise ExchangeError(DEAD_COOKIE)
                 return
-            if refused + throttled == ATTEMPTS:
-                raise ExchangeError(self._gave_up(refused, throttled))
-            if refused + throttled:
-                self.sleep(30 - self.clock() % 30)
+            tries = refused + throttled
+            if tries:
+                if tries == ATTEMPTS:
+                    raise ExchangeError(self._gave_up(refused, throttled))
+                now = self.clock()
+                wait = 30 - now % 30 + 30 * self.rng.randrange(EXTRA_WINDOWS + 1)
+                if now + wait - start > LOGIN_DEADLINE:
+                    raise ExchangeError(self._gave_up(refused, throttled))
+                self.sleep(wait)
             status, answer = self._inertia(
                 "POST",
                 "/two-factor/challenge",
@@ -275,24 +305,32 @@ class Exchange:
                 throttled += 1
                 continue
             page = answer
-            if urllib.parse.urlsplit(page.get("url", "")).path == "/two-factor":
+            if _where(page) != "/two-factor":
+                continue
+            errors = _errors(page, "POST /two-factor/challenge")
+            if errors.get("code") == INVALID_CODE:
                 refused += 1
+                continue
+            raise ExchangeError(
+                "the Exchange refused the two-factor login: "
+                + (_listed(errors) or "the prompt came back without a reason")
+            )
 
     @staticmethod
     def _gave_up(refused, throttled):
-        if refused == ATTEMPTS:
+        if not throttled:
             return (
-                f"the Exchange refused {ATTEMPTS} codes from CHECKMK_EXCHANGE_TOTP in a row, "
+                f"the Exchange refused {refused} codes from CHECKMK_EXCHANGE_TOTP in a row, "
                 "each in its own 30 s window; the secret may be wrong"
             )
-        if throttled == ATTEMPTS:
+        if not refused:
             return (
-                f"the Exchange answered 429 (too many requests) to {ATTEMPTS} two-factor "
+                f"the Exchange answered 429 (too many requests) to {throttled} two-factor "
                 "logins in a row; run the job again later"
             )
         return (
-            f"the two-factor login failed {ATTEMPTS} times: {refused} codes refused, "
-            f"{throttled} answers 429 (too many requests)"
+            f"the two-factor login failed {refused + throttled} times: {refused} codes "
+            f"refused, {throttled} answers 429 (too many requests)"
         )
 
     def package(self, slug):
@@ -338,21 +376,50 @@ class Exchange:
             body=bytes(body),
             content_type=f"multipart/form-data; boundary={boundary}",
         )
-        errors = page["props"].get("errors")
+        errors = _errors(page, f"POST {location}")
         if errors:
-            listed = "; ".join(
-                f"{key}: {' '.join(value) if isinstance(value, list) else value}"
-                for key, value in errors.items()
-            )
-            raise ExchangeError(f"the Exchange refused the upload: {listed}")
+            raise ExchangeError(f"the Exchange refused the upload: {_listed(errors)}")
         return self._pack(page, f"POST {location}")
 
     @staticmethod
     def _pack(page, request):
         pack = page["props"].get("pack")
-        if not isinstance(pack, dict):
+        if not isinstance(pack, dict) or "id" not in pack:
             raise ExchangeError(f"{request} answered without a package")
         return pack
+
+
+def _where(page):
+    url = page.get("url")
+    return urllib.parse.urlsplit(url).path if isinstance(url, str) else ""
+
+
+def _user(page):
+    auth = page["props"].get("auth")
+    return auth.get("user") if isinstance(auth, dict) else None
+
+
+def _errors(page, request):
+    errors = page["props"].get("errors")
+    if errors is None:
+        return {}
+    if not isinstance(errors, dict):
+        raise ExchangeError(f"{request} answered with errors the job cannot read")
+    return errors
+
+
+def _listed(errors):
+    return "; ".join(
+        f"{key}: {' '.join(map(str, value)) if isinstance(value, list) else value}"
+        for key, value in errors.items()
+    )
+
+
+def command(kind, message):
+    """A workflow command such as ::error::, its message escaped so that a
+    newline or a % in it cannot end or change the command."""
+    text = str(message).replace("%", "%25").replace("\r", "%0D").replace("\n", "%0A")
+    return f"::{kind}::{text}"
 
 
 DEFAULT_URL = "https://exchange.checkmk.com"
@@ -371,8 +438,9 @@ def _icon_of(config_path):
     """The icon id named by the config file, for a package the Exchange lacks."""
     config = {}
     if config_path.is_file():
+        text = _read_text(config_path)
         try:
-            config = json.loads(config_path.read_text(encoding="utf-8"))
+            config = json.loads(text)
         except ValueError:
             raise ExchangeError(f"{config_path} is not valid JSON") from None
     label = config.get(ICON_KEY) if isinstance(config, dict) else None
@@ -381,6 +449,25 @@ def _icon_of(config_path):
     if label not in ICONS:
         raise _icon_error(f'"{label}" is not an icon of the Exchange')
     return ICONS[label]
+
+
+def _read_text(path):
+    try:
+        return path.read_text(encoding="utf-8")
+    except UnicodeDecodeError:
+        raise ExchangeError(f"{path} is not UTF-8 text") from None
+    except OSError as error:
+        raise ExchangeError(f"cannot read {path}: {error.strerror}") from None
+
+
+def _versions(pack, slug):
+    """versions.all of the package; an answer of another shape is an error,
+    never an empty list, which would post the version a second time."""
+    versions = pack.get("versions")
+    known = versions.get("all") if isinstance(versions, dict) else None
+    if not isinstance(known, list) or not all(isinstance(v, dict) for v in known):
+        raise ExchangeError(f"GET /p/{slug} answered without the list of its versions")
+    return known
 
 
 def _upload(args, env):
@@ -401,7 +488,7 @@ def _upload(args, env):
     built = f"{mkp.name} (built from {args.head})"
     if pack is None:
         readme = pathlib.Path(args.readme)
-        text = readme.read_text(encoding="utf-8") if readme.is_file() else ""
+        text = _read_text(readme) if readme.is_file() else ""
         if not text.strip():
             raise ExchangeError(
                 f"the Exchange has no package {slug} yet and needs its text from "
@@ -412,7 +499,7 @@ def _upload(args, env):
             f"{built} uploaded to the Checkmk Exchange as a new package {slug}; "
             "it waits for review by Checkmk."
         )
-    for known in pack.get("versions", {}).get("all", []):
+    for known in _versions(pack, slug):
         if known.get("version") == args.version:
             state = VERSION_STATUS.get(known.get("status"), "already uploaded")
             return (
@@ -435,9 +522,9 @@ def main(argv, env):
     try:
         notice = _upload(args, env)
     except ExchangeError as error:
-        print(f"::error::{error}")
+        print(command("error", error))
         return 1
-    print(f"::notice::{notice}")
+    print(command("notice", notice))
     return 0
 
 

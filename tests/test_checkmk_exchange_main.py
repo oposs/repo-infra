@@ -107,6 +107,49 @@ def test_a_new_package_without_a_readme_is_refused(fake, tmp_path, capsys):
     assert uploads(fake) == []
 
 
+def test_a_readme_that_is_not_utf8_is_one_error_line(fake, tmp_path, capsys):
+    (tmp_path / "README.md").write_bytes(b"# Ceph \xff\xfe\n")
+    config = {"checkmk_exchange_icon": "Storage"}
+    assert run(fake, tmp_path, "oposs_ceph-1.0.0.mkp", "1.0.0", None, config) == 1
+    out = capsys.readouterr().out.splitlines()
+    assert len(out) == 1 and out[0].startswith("::error::")
+    assert out[0].endswith("README.md is not UTF-8 text")
+    assert uploads(fake) == []
+
+
+def test_a_config_that_is_not_utf8_is_one_error_line(fake, tmp_path, capsys):
+    (tmp_path / "repo-infra.json").write_bytes(b'{"checkmk_exchange_icon": "\xff"}')
+    assert run(fake, tmp_path, "oposs_ceph-1.0.0.mkp", "1.0.0", "# Ceph\n") == 1
+    out = capsys.readouterr().out.splitlines()
+    assert len(out) == 1 and out[0].endswith("repo-infra.json is not UTF-8 text")
+    assert uploads(fake) == []
+
+
+@pytest.mark.parametrize("versions", [None, [], {"all": None}, {"all": {}}, {"all": ["0.4.2"]}])
+def test_a_package_without_its_list_of_versions_posts_nothing(fake, tmp_path, capsys, versions):
+    shape = pack()
+    if versions is None:
+        del shape["versions"]
+    else:
+        shape["versions"] = versions
+    fake.packages["oposs-zpool-iostat"] = shape
+    assert run(fake, tmp_path) == 1
+    assert capsys.readouterr().out.splitlines() == [
+        "::error::GET /p/oposs-zpool-iostat answered without the list of its versions"
+    ]
+    assert uploads(fake) == []
+
+
+def test_a_site_error_with_a_newline_and_percent_stays_one_command(fake, tmp_path, capsys):
+    fake.packages["oposs-zpool-iostat"] = pack()
+    fake.upload_errors = {"mkp": "100% broken\r\n::notice::not a command"}
+    assert run(fake, tmp_path) == 1
+    assert capsys.readouterr().out.splitlines() == [
+        "::error::the Exchange refused the upload: "
+        "mkp: 100%25 broken%0D%0A::notice::not a command"
+    ]
+
+
 def test_the_name_splits_at_the_last_dash(fake, tmp_path):
     fake.packages["oposs-eltek-sp2"] = pack(7, "oposs-eltek-sp2", versions=())
     assert run(fake, tmp_path, "oposs_eltek_sp2-1.0.0.mkp", "1.0.0") == 0

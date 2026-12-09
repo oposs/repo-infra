@@ -9,6 +9,18 @@ START = 1_000_000_007  # 17 s into its 30 s window
 INERTIA = ("accept", "x-requested-with", "x-inertia", "x-inertia-version", "x-xsrf-token")
 
 
+class Draws:
+    """A stand-in for random.Random: randrange gives the draws in turn, then 0."""
+
+    def __init__(self, *draws):
+        self.draws = list(draws)
+        self.asked = []
+
+    def randrange(self, stop):
+        self.asked.append(stop)
+        return self.draws.pop(0) if self.draws else 0
+
+
 class Clock:
     """A stand-in for time.time and time.sleep: sleeping advances the clock."""
 
@@ -37,8 +49,9 @@ def clock():
     return Clock()
 
 
-def client(fake, clock, remember=REMEMBER):
-    return exchange.Exchange(fake.url, remember, clock=clock.time, sleep=clock.sleep)
+def client(fake, clock, remember=REMEMBER, rng=None):
+    rng = rng if rng is not None else Draws()
+    return exchange.Exchange(fake.url, remember, clock=clock.time, sleep=clock.sleep, rng=rng)
 
 
 def logged_in(fake, clock):
@@ -118,6 +131,30 @@ def test_a_dead_remember_cookie_names_the_secret_and_the_fix(fake, clock):
     assert "Remember me" in message
     assert "eyJ" not in message
     assert posts(fake, "/two-factor/challenge") == []
+    # The cookie is dead, so GET / serves the public home page, not /login.
+    assert [(r["method"], r["path"]) for r in fake.requests] == [("GET", "/")]
+
+
+def test_a_login_page_after_the_login_names_the_cookie(fake, clock):
+    ex = logged_in(fake, clock)
+    fake.remember_valid = False
+    fake.sessions.clear()
+    with pytest.raises(exchange.ExchangeError) as e:
+        ex.package("oposs-ceph")
+    assert str(e.value) == exchange.DEAD_COOKIE
+    assert fake.requests[-1]["path"] == "/login"
+
+
+def test_the_cookies_go_to_the_exact_host_only():
+    import urllib.request
+
+    ex = exchange.Exchange("https://exchange.checkmk.com", REMEMBER)
+    own = urllib.request.Request("https://exchange.checkmk.com/")
+    ex.jar.add_cookie_header(own)
+    assert own.get_header("Cookie") == REMEMBER
+    sub = urllib.request.Request("https://evil.exchange.checkmk.com/")
+    ex.jar.add_cookie_header(sub)
+    assert sub.get_header("Cookie") is None
 
 
 @pytest.mark.parametrize("remember", ["", "   ", "no-equals-sign", "=value"])
@@ -140,14 +177,56 @@ def test_a_refused_code_waits_for_the_next_window_and_tries_again(fake, clock):
     assert fake.logged_in()
 
 
-def test_a_throttled_login_tries_again_and_gives_up_after_five(fake, clock):
+def test_a_throttled_login_tries_again_and_gives_up_after_twenty(fake, clock):
     fake.throttle = 99
     with pytest.raises(exchange.ExchangeError) as e:
         client(fake, clock).login(SECRET)
-    assert len(posts(fake, "/two-factor/challenge")) == 5
-    assert clock.slept == [13, 30, 30, 30]
-    assert "429" in str(e.value)
+    assert len(posts(fake, "/two-factor/challenge")) == 20
+    assert clock.slept == [13] + [30] * 18
+    assert "429" in str(e.value) and "20 two-factor logins" in str(e.value)
     assert "secret may be wrong" not in str(e.value)
+
+
+def test_each_retry_waits_zero_to_three_extra_windows_at_random(fake, clock):
+    fake.codes_refused = 3
+    rng = Draws(2, 0, 3)
+    client(fake, clock, rng=rng).login(SECRET)
+    assert clock.slept == [13 + 60, 30, 30 + 90]
+    assert rng.asked == [4, 4, 4]
+    challenges = posts(fake, "/two-factor/challenge")
+    assert [c["body"]["code"] for c in challenges] == [
+        exchange.totp(SECRET, t) for t in (START, START + 73, START + 103, START + 223)
+    ]
+    assert fake.logged_in()
+
+
+def test_the_tries_end_before_the_deadline_of_eleven_minutes(fake, clock):
+    fake.throttle = 99
+    with pytest.raises(exchange.ExchangeError) as e:
+        client(fake, clock, rng=Draws(*[3] * 20)).login(SECRET)
+    assert clock.slept == [103, 120, 120, 120, 120]
+    assert sum(clock.slept) <= exchange.LOGIN_DEADLINE
+    assert len(posts(fake, "/two-factor/challenge")) == 6
+    assert "429 (too many requests) to 6 two-factor logins" in str(e.value)
+
+
+def test_the_default_draws_come_from_random():
+    import random
+
+    ex = exchange.Exchange("https://exchange.checkmk.com", REMEMBER)
+    assert isinstance(ex.rng, random.Random)
+
+
+def test_another_error_on_the_prompt_ends_the_login_with_the_site_text(fake, clock):
+    fake.challenge_errors = {"code": "Too many login attempts. Please try again in 60 seconds."}
+    with pytest.raises(exchange.ExchangeError) as e:
+        client(fake, clock).login(SECRET)
+    assert str(e.value) == (
+        "the Exchange refused the two-factor login: "
+        "code: Too many login attempts. Please try again in 60 seconds."
+    )
+    assert len(posts(fake, "/two-factor/challenge")) == 1
+    assert clock.slept == []
 
 
 def test_a_throttled_login_that_clears_succeeds(fake, clock):
@@ -157,16 +236,28 @@ def test_a_throttled_login_that_clears_succeeds(fake, clock):
     assert fake.logged_in()
 
 
-def test_five_refused_codes_say_the_secret_may_be_wrong(fake, clock):
+def test_refused_codes_only_say_the_secret_may_be_wrong(fake, clock):
     fake.codes_refused = 99
     with pytest.raises(exchange.ExchangeError) as e:
         client(fake, clock).login(SECRET)
-    assert len(posts(fake, "/two-factor/challenge")) == 5
+    assert len(posts(fake, "/two-factor/challenge")) == 20
     message = str(e.value)
     assert "CHECKMK_EXCHANGE_TOTP" in message
     assert "secret may be wrong" in message
     assert SECRET not in message
     assert "429" not in message
+    assert "refused 20 codes" in message
+
+
+def test_refused_codes_and_429_answers_are_both_counted(fake, clock):
+    fake.codes_refused = 10
+    fake.throttle = 10
+    with pytest.raises(exchange.ExchangeError) as e:
+        client(fake, clock).login(SECRET)
+    assert str(e.value) == (
+        "the two-factor login failed 20 times: 10 codes refused, "
+        "10 answers 429 (too many requests)"
+    )
 
 
 def test_package_returns_the_owner_view_with_pending_versions(fake, clock):
@@ -182,6 +273,13 @@ def test_package_returns_the_owner_view_with_pending_versions(fake, clock):
 
 def test_package_of_an_unknown_slug_is_none(fake, clock):
     assert logged_in(fake, clock).package("no-such-package") is None
+
+
+def test_a_package_without_an_id_is_an_error(fake, clock):
+    fake.packages["oposs-ceph"] = {"url_slug": "oposs-ceph", "versions": {"all": []}}
+    with pytest.raises(exchange.ExchangeError) as e:
+        logged_in(fake, clock).package("oposs-ceph")
+    assert str(e.value) == "GET /p/oposs-ceph answered without a package"
 
 
 def test_add_version_posts_the_multipart_form_of_the_findings(fake, clock, tmp_path):
@@ -224,6 +322,39 @@ def test_errors_in_the_answer_become_an_exchange_error(fake, clock, tmp_path):
     with pytest.raises(exchange.ExchangeError) as e:
         ex.add_version(957, mkp(tmp_path))
     assert "mkp: structure invalid" in str(e.value)
+
+
+def test_errors_that_are_not_a_mapping_are_an_error(fake, clock, tmp_path):
+    fake.packages["oposs-vertiv-ups"] = pack()
+    fake.upload_errors = "structure invalid"
+    ex = logged_in(fake, clock)
+    with pytest.raises(exchange.ExchangeError) as e:
+        ex.add_version(957, mkp(tmp_path))
+    assert "errors the job cannot read" in str(e.value)
+
+
+def test_a_409_answered_to_a_post_is_not_repeated(fake, clock, tmp_path):
+    fake.packages["oposs-vertiv-ups"] = pack()
+    ex = logged_in(fake, clock)
+    fake.conflict_post = True
+    with pytest.raises(exchange.ExchangeError) as e:
+        ex.add_version(957, mkp(tmp_path))
+    assert str(e.value) == "POST /packages/versions/new answered 409"
+    assert len(posts(fake, "/packages/versions/new")) == 1
+    assert fake.requests[-1]["method"] == "POST"
+
+
+def test_too_many_redirects_name_the_method_of_the_request(fake, clock, tmp_path):
+    fake.packages["oposs-vertiv-ups"] = pack()
+    ex = logged_in(fake, clock)
+    fake.redirect_loop = True
+    with pytest.raises(exchange.ExchangeError) as e:
+        ex.add_version(957, mkp(tmp_path))
+    assert str(e.value) == (
+        f"POST /packages/versions/new redirected more than {exchange.MAX_REDIRECTS} times"
+    )
+    assert len(posts(fake, "/packages/versions/new")) == 1
+    assert len(fake.requests) == exchange.MAX_REDIRECTS
 
 
 def test_a_deploy_after_the_post_repeats_the_get_and_posts_once(fake, clock, tmp_path):
@@ -273,6 +404,6 @@ def test_an_unreachable_exchange_is_one_error_line(clock):
     server = start_fake()
     server.stop()
     with pytest.raises(exchange.ExchangeError) as e:
-        exchange.Exchange(server.url, REMEMBER, clock=clock.time, sleep=clock.sleep).login(SECRET)
+        client(server, clock).login(SECRET)
     assert str(e.value).startswith("GET / failed: ")
     assert "\n" not in str(e.value)

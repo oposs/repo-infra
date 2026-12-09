@@ -9,8 +9,12 @@ request and as HTML with data-page otherwise.
 The tests steer it through attributes:
 
 - remember: the remember cookie as name=value; remember_valid: whether it
-  still logs in (otherwise GET / leads to /login).
+  still logs in (otherwise GET / serves the public home page with auth.user
+  null, and other pages lead to /login). Every page carries props.auth.user:
+  the account once the cookie has logged in, null before.
 - codes_refused: how many challenge posts answer "Your code is invalid".
+- challenge_errors: props.errors of the answer to the next challenge post,
+  instead of a login (a message other than "Your code is invalid").
 - throttle: how many challenge posts answer 429.
 - inertia_version: the asset version; an Inertia request with another one
   gets 409 and X-Inertia-Location.
@@ -18,6 +22,9 @@ The tests steer it through attributes:
   that follows its 302 carries a stale asset version; deploy_always: the site
   is deployed before every Inertia request. As Inertia does, only a GET is
   checked against the asset version.
+- redirect_loop: every request after the XSRF check answers 302 to /loop.
+- conflict_post: every post answers 409 with X-Inertia-Location, which
+  Inertia never sends to a post; it shows that a post is not repeated.
 - packages: slug -> pack, as props.pack of /p/<slug> shows it to the owner.
 - upload_errors: props.errors of the answer to the next upload.
 - broken: 500, 502 or "html": every request answers that status, or 200 with
@@ -49,6 +56,10 @@ SCRIPT = (
 
 SESSION = "checkmk_exchange_session"
 INVALID = "Your code is invalid"
+USER = {
+    "name": "OETIKER+PARTNER AG",
+    "two_fa": {"set": True, "requested": False, "available": True, "confirm_seconds": 0},
+}
 
 
 def load_exchange():
@@ -87,10 +98,13 @@ class FakeExchange:
         self.remember = "remember_web_fake=value"
         self.remember_valid = True
         self.codes_refused = 0
+        self.challenge_errors = None
         self.throttle = 0
         self.inertia_version = "2ae81d14e5102d1a77345865f7daed2b"
         self.deploy_once = False
         self.deploy_always = False
+        self.conflict_post = False
+        self.redirect_loop = False
         self.packages = {}
         self.upload_errors = None
         self.broken = None
@@ -177,6 +191,10 @@ class FakeExchange:
         if handler.command == "POST":
             if headers.get("x-xsrf-token") != session["xsrf"]:
                 return answer.send(419, b"<html>Page Expired</html>")
+            if self.conflict_post:
+                return answer.send(409, b"", {"X-Inertia-Location": self.url + path})
+        if self.redirect_loop:
+            return answer.redirect("/loop")
         if inertia and self.deploy_always:
             self.inertia_version = "deploy%d" % next(self._deploys)
         if inertia and handler.command == "GET":
@@ -197,6 +215,8 @@ class FakeExchange:
             return answer.send(405, b"")
         if path == "/login":
             return answer.page("auth/login", path, inertia)
+        if not session["remembered"] and path == "/":
+            return answer.page("home", path, inertia)
         if not session["remembered"]:
             return answer.redirect("/login")
         if not session["two_fa"]:
@@ -224,6 +244,9 @@ class FakeExchange:
         if self.throttle > 0:
             self.throttle -= 1
             return answer.send(429, b"Too Many Attempts.")
+        if self.challenge_errors:
+            session["errors"], self.challenge_errors = self.challenge_errors, None
+            return answer.redirect("/two-factor")
         if self.codes_refused > 0 or not body.get("code"):
             self.codes_refused -= 1
             session["errors"] = {"code": INVALID}
@@ -286,7 +309,12 @@ class Answer:
     def page(self, component, url, inertia, code=200, **props):
         page = {
             "component": component,
-            "props": {"errors": props.pop("errors", {}), "flash": None, **props},
+            "props": {
+                "errors": props.pop("errors", {}),
+                "auth": {"user": USER if self.session["remembered"] else None},
+                "flash": None,
+                **props,
+            },
             "url": url,
             "version": self.fake.inertia_version,
         }
