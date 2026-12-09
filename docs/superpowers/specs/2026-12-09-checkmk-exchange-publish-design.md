@@ -1,0 +1,203 @@
+# Checkmk plugins: the upload to the Checkmk Exchange
+
+Date: 2026-12-09
+Status: design, approved approach, revised after the browser exploration;
+not built
+Decision: D42 (a publish piece that uploads the MKP of a published release to
+the Checkmk Exchange; changes nothing in the release flow of D28 and nothing in
+an existing piece)
+
+## Why
+
+Fourteen `oposs/cmk-oposs_*` repositories build their MKP with
+`ri-release-mkp` (D37) and attach it to the GitHub release. Most of them are
+also on the Checkmk Exchange (exchange.checkmk.com), which is where Checkmk
+users look for plugins. Each new version reaches the Exchange only when someone
+uploads it by hand on `https://exchange.checkmk.com/packages/<slug>/versions/new`,
+so the Exchange falls behind GitHub. `oposs-zpool-iostat` 0.4.1, for example,
+went up by hand on 2026-12-08.
+
+The owner ruled on 2026-12-09 that a release is to reach the Exchange with no
+person involved, so the Exchange stays in step with GitHub at no extra effort.
+
+## What the Exchange offers
+
+From the public pages and their JavaScript, and from a browser session on the
+owner's account on 2026-12-09
+(`2026-12-09-checkmk-exchange-findings.md`, which holds the requests):
+
+- No API for authors and no author token. The `api/` routes are
+  `api/packages/all`, downloads, statistics and `api/admin/...` for staff.
+- The frontend is Inertia over XHR. Every post sends `X-Requested-With`,
+  `X-Inertia: true`, `X-Inertia-Version` (changes with each deploy of the
+  site) and `X-XSRF-TOKEN` (the URL-decoded `XSRF-TOKEN` cookie). The server
+  answers `302`; the GET that follows, with the same headers, returns the
+  Inertia page as JSON, and `props.errors` is `{}` on success.
+- `POST /login` cannot be scripted: its JSON body carries a Cloudflare
+  Turnstile `token`, which the server checks before email and password.
+- The `remember_web_<hash>` cookie, set by "Remember me", restores the login
+  without the form and without Turnstile, for 400 days. The site then shows
+  `/two-factor`, which posts `{"code"}` to `POST /two-factor/challenge`,
+  also without Turnstile. A wrong code answers
+  `errors.code: "Your code is invalid"`; a lost login shows `/login`.
+- New version: `POST /packages/versions/new`, multipart, with
+  `package_id`, `description=""`, `mkp` and `icon=""`. The version notes
+  the Exchange shows are the `description` in the MKP's `info.json`.
+- New package: `POST /packages/new` with `package_id=""`, `description`
+  (Markdown, the package text), `mkp` and `icon` (an id from the picker,
+  `11` is "Storage"). The name is the MKP's `title`, the website its
+  `download_url`, the slug its `name` with `_` replaced by `-`.
+- No duplicate guard: the same version posted twice gives two pending
+  versions, and a version is taken while another awaits review. The owner's
+  `GET /p/<slug>` (Inertia headers, logged in) lists `props.pack.versions.all`
+  with `status` `0` (pending) or `1` (accepted); the anonymous page and
+  `api/packages/all` show accepted versions only.
+- `DELETE /version/destroy` with `{"id"}` removes a version.
+- Checkmk staff accept or reject every new version and every new package.
+- The terms of use (`/terms`) say nothing about automated access.
+
+## Decision
+
+D42: `ri-publish-checkmk-exchange` uploads the MKP of a published release to
+the Checkmk Exchange: as a new version of its package, or as a new package
+when the Exchange has none of that name yet. Owner's rulings of 2026-12-09:
+the remember cookie as the login, with its upkeep, and packages created by
+the piece.
+
+**Placement.** The job runs after `finalize` (`needs: [publish, finalize]`),
+so it uploads only a release that GitHub has published, and a failure on the
+Exchange leaves the GitHub release published. `check` already accepts a job
+that needs `finalize` (`test_a_job_after_finalize_is_not_reported`). The
+owner chose this over the CPAN placement, where a failed upload keeps the
+release a draft: the upload copies what a browser does, so a change to the
+Exchange site can fail it on a day when the plugin is fine. A red job is the
+signal; a re-run uploads after a fix.
+
+**Interface.** Inputs `release_id` and `head` from `ri-publish-tag`, as
+`ri-publish-cpan` takes them. The release is read from `$GITHUB_REPOSITORY`;
+the piece checks nothing out of the caller, so it has no `repository` input.
+The secrets, meant as organisation secrets shared by all `cmk-oposs_*`
+repositories:
+
+- `CHECKMK_EXCHANGE_REMEMBER`: the remember cookie as `<name>=<value>`,
+  copied from a browser after a login with "Remember me".
+- `CHECKMK_EXCHANGE_TOTP`: the base32 secret of the account's two-factor
+  login.
+
+The job fails and names each empty secret. Permission `contents: read`: the
+release is published by the time the job runs.
+
+**The steps.**
+
+1. Fetch the release's tag and its one `*.mkp` through the API, by asset id;
+   refuse none, more than one, and a name other than `<name>-<version>.mkp`
+   with the tag's version, as `ri-publish-cpan` does for its tarball.
+2. Log in: `GET /` with the remember cookie; on `/two-factor`, post a code
+   computed from `CHECKMK_EXCHANGE_TOTP`. Landing on `/login` fails with
+   "the remember cookie no longer logs in; log in on exchange.checkmk.com with
+   Remember me and store the new cookie in CHECKMK_EXCHANGE_REMEMBER". The
+   `X-Inertia-Version` is read from the first page, not hard-coded.
+3. Find the package: `GET /p/<slug>` with the slug from the MKP name. The
+   owner sees a package that awaits review too.
+4. If `versions.all` holds `<version>` with any status, succeed with a
+   notice ("already uploaded", or "awaiting review") and post nothing.
+5. A package that exists: post the version with `package_id`, the MKP, and
+   `description` and `icon` empty.
+6. No package of that slug: post `POST /packages/new` with `package_id=""`,
+   the MKP, `description` from the release commit's `README.md` and `icon`
+   from the key `checkmk_exchange_icon` of `.github/repo-infra.json`.
+7. Non-empty `props.errors` fails and prints them; success writes a notice
+   that the version or the package waits for review by Checkmk.
+
+**Releases at the same time.** All repositories log in with one account and
+one TOTP secret, and a "release all" runs many jobs in the same minute. The
+script waits for the next 30-second window and tries again when the challenge
+answers "Your code is invalid" or the site answers 429, up to five times, and
+says in its message which of the two it saw (designer's call; a reused code
+and throttling were not observed, to avoid locking the shared account).
+
+**New packages.** The Exchange takes the package name from the MKP's `title`
+and the website from its `download_url`; the upload adds the text and the
+icon. The text is `README.md` at the release commit, read through the API,
+as it stands (designer's call: the README already describes the plugin, and
+the Exchange renders Markdown). The icon is `checkmk_exchange_icon` in
+`.github/repo-infra.json`, the icon's label as the picker on
+`/packages/new` shows it, for example `"Storage"`. The site builds the list
+into its JavaScript (`icons-*.js`, ids 1 to 25, findings section 9), not into
+the page data, so the script carries the same table and maps the label to the
+id; a renumbering on the site changes that table only, not the repositories. A new package without the key, or with a label
+the picker does not offer, fails and lists the labels. `check` learns the key,
+and `references/conventions.md` describes it. The package text is set once:
+the piece does not update it on later releases (`PUT /package/update` exists
+for that, and can follow if wanted).
+
+**Choose it when.** The repository is a Checkmk plugin released with
+`ri-release-mkp`. Since the piece creates missing packages, every plugin gets
+it, and `apply` adds the job with `ri-release-mkp`.
+
+**Language.** One Python script, standard library only (`urllib`,
+`http.cookiejar`, `hmac` for the TOTP of RFC 6238), shipped in the piece and
+run with `python3 -I`. Nothing third-party is installed in a job that holds
+the secrets, and no secret reaches a command line or the log.
+
+**Upkeep.** The remember cookie lasts 400 days from the login that set it.
+Laravel replaces the account's remember token on logout, so a "Log out" on
+the account, by anyone, probably ends it (untested). The owner renews the
+cookie in either case. Checkmk is asked for an author token or a Turnstile
+exemption; the piece switches to it if one comes.
+
+## Approaches
+
+- **A publish piece in repo-infra (chosen).** One place to maintain, used
+  through the release flow the plugins already have. The login script is ours
+  and breaks when Checkmk changes the site.
+- A separate GitHub Action, `oposs/checkmk-exchange-upload`, used by the
+  piece. Other Checkmk authors could use it, at the cost of one more repository
+  to release.
+- Asking Checkmk for an author API token. Robust, but slow and uncertain; it can
+  still be asked for, and the piece would then switch to it.
+
+## Rejected
+
+- Blocking `finalize` on the upload. See Placement.
+- An input naming the Exchange slug. The slug follows from the MKP name.
+- The first upload by hand. The owner ruled that the piece creates the
+  package.
+- The icon as a numeric id. A label reads in the config and survives a
+  renumbering on the site.
+- Email and password as secrets. `POST /login` needs a Turnstile token.
+- A dedicated account without two-factor login. Packages belong to the owner
+  account, and the remember cookie still needs no password.
+- `oathtool` or `pyotp` for the code. Twenty lines of standard library
+  replace a package installed into a job that holds the secret.
+
+## Tests
+
+`tests/test_publish_checkmk_exchange.py`: interface, permission, call snippet
+and placement after `finalize`; the fetch step against `gh` fixtures (one
+MKP, none, two, another version); the script against a local server that
+stands in for the Exchange: the login by remember cookie with and without
+the challenge, a cookie that lands on `/login`, a wrong code and a 429 with
+their retries, the Inertia and XSRF headers, the package lookup (found,
+missing, version already pending, version already accepted), the multipart
+form for a version and for a new package (README text, icon label mapped,
+missing key, unknown label), `props.errors` on the answer; `check` with the
+new key; the TOTP
+against the test vectors of RFC 6238; no secret in the arguments or the output.
+
+## Proof
+
+Two runs, both with the caller at `@<branch>`: a new version of
+`oposs-zpool-iostat`, and a first release of a plugin not yet on the Exchange
+(one of `cmk-oposs_bgp_mon`, `_huawei_ups`, `_next_ups`, ...), which creates
+its package.
+
+The proof records each run, the Exchange's answer and the package page once
+Checkmk accepted the upload.
+
+## Left to the builder
+
+- How the script follows the 302 answers (its own redirect handler that keeps
+  the Inertia headers, or no automatic redirects).
+- Whether `/two-factor` is asked again within one run; the script answers it
+  wherever it appears.
