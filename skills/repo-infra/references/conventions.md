@@ -148,9 +148,9 @@ of the account's two-factor login. `CHECKMK_EXCHANGE_REMEMBER` is the cookie a
 login with "Remember me" sets: log in on exchange.checkmk.com, open the
 developer tools of the browser, choose Application, Cookies, and copy the
 cookie whose name starts with `remember_web_` as `<name>=<value>`. The cookie
-lasts 400 days, and a logout of the account probably ends it, so nobody logs
-the account out in a browser after copying it. The job fails and names a secret
-that is empty, and fails when the Exchange no longer accepts the cookie; then
+lasts 400 days. A logout of the account probably ends it; untested. So nobody
+logs the account out in a browser after copying it. The job fails and names a
+secret that is empty, and fails when the Exchange no longer accepts the cookie; then
 copy a new one.
 
 A plugin the Exchange does not know yet needs `checkmk_exchange_icon` in
