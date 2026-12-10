@@ -487,6 +487,9 @@ def _read_text(path):
 # not allowed." Code is left alone. One pass over each line, so that no rule
 # rewrites what another one wrote (a review found [t](<https://x>) turned
 # into a nested link when autolinks were a pass of their own).
+# A tag as the Exchange sees one, in code too: "<" before a letter, "/", "!" or
+# "?", up to the next ">" on the line. Its text may hold none (D42).
+TAG = r"<+[A-Za-z/!?][^<>\n]*>*"
 TEXT = r"(?:\\.|[^\[\]\n\\])*"
 INLINE = r"\((?:[^()\n]|\([^()\n]*\))*\)"
 REF = r"\[[^\]\n]*\]"
@@ -496,7 +499,7 @@ INLINE_MARKDOWN = re.compile(
     rf"|(?P<link>(?<![\\!])\[(?P<la>{TEXT})\](?P<lt>{INLINE}))"
     r"|(?P<comment><!--.*?-->)"
     r"|(?P<auto><(?P<au>[A-Za-z][A-Za-z0-9+.-]{1,31}:[^<>\s]+|[^@<>\s:]+@[^@<>\s]+\.[^@<>\s]+)>)"
-    r"|(?P<tag>(?<!\\)<(?=[A-Za-z/!?]))"
+    r"|(?P<tag>\\?" + TAG + ")"
 )
 DEFINITION = re.compile(
     r"(?P<head> {0,3}\[[^\]\n]+\]:[ \t]*)(?P<url><[^>\n]*>|\S+)(?P<rest>.*)", re.S
@@ -504,6 +507,7 @@ DEFINITION = re.compile(
 SCHEME = re.compile(r"[A-Za-z][A-Za-z0-9+.-]*:")
 ALLOWED_SCHEMES = ("http", "https", "mailto", "tel")
 CODE_SPAN = re.compile(r"(`+).*?\1")
+CODE_TAG = re.compile(TAG)
 
 
 def _prose_lines(text):
@@ -528,6 +532,19 @@ def _prose_lines(text):
             ):
                 fence = None
             yield line, False
+
+
+def _guillemets(tag):
+    """tag with its angle brackets made guillemets: the Exchange refuses any
+    tag in the text ("must not contain HTML markup"), and in code &lt; shows
+    as itself."""
+    return tag.replace("<", "‹").replace(">", "›")
+
+
+def _bare(url):
+    """An angle-bracket link target without the brackets the Exchange would
+    read as a tag; a space in it encoded."""
+    return url.replace(" ", "%20")
 
 
 def _adapt(text, blob):
@@ -564,7 +581,7 @@ def _adapt(text, blob):
         fixed = absolute(url)
         if fixed is None:
             return None
-        return f"(<{fixed}>{rest})" if angle else f"({fixed}{rest})"
+        return f"({_bare(fixed)}{rest})" if angle else f"({fixed}{rest})"
 
     def one(m):
         if m.group("badge"):
@@ -597,16 +614,23 @@ def _adapt(text, blob):
                 return f"[{to}](mailto:{to})"
             if absolute(to) is None:
                 counts["tags"] += 1
-                return "\\" + m.group(0)
+                return _guillemets(m.group(0))
             counts["autolinks"] += 1
             return f"[{to}]({to})"
         counts["tags"] += 1
-        return "\\<"
+        return _guillemets(m.group(0).lstrip("\\"))
+
+    def code(text):
+        def tag(m):
+            counts["tags"] += 1
+            return _guillemets(m.group(0))
+
+        return CODE_TAG.sub(tag, text)
 
     out = []
     for line, prose in _prose_lines(text):
         if not prose:
-            out.append(line)
+            out.append(code(line))
             continue
         definition = DEFINITION.fullmatch(line)
         if definition:
@@ -614,12 +638,12 @@ def _adapt(text, blob):
             angle = url.startswith("<")
             fixed = absolute(url[1:-1] if angle else url)
             if fixed is not None:
-                url = f"<{fixed}>" if angle else fixed
+                url = _bare(fixed) if angle else fixed
             out.append(definition.group("head") + url + definition.group("rest"))
             continue
         pieces, last = [], 0
         for m in CODE_SPAN.finditer(line):
-            pieces += [INLINE_MARKDOWN.sub(one, line[last : m.start()]), m.group(0)]
+            pieces += [INLINE_MARKDOWN.sub(one, line[last : m.start()]), code(m.group(0))]
             last = m.end()
         out.append("".join(pieces) + INLINE_MARKDOWN.sub(one, line[last:]))
     return "".join(out), counts
@@ -629,7 +653,7 @@ ADAPTED = {
     "images": ("image made a link", "images made links"),
     "links": ("relative link made absolute", "relative links made absolute"),
     "autolinks": ("autolink made a link", "autolinks made links"),
-    "tags": ("tag escaped", "tags escaped"),
+    "tags": ("tag put in ‹ ›", "tags put in ‹ ›"),
     "comments": ("HTML comment removed", "HTML comments removed"),
     "text": ("link with another scheme made text", "links with another scheme made text"),
 }

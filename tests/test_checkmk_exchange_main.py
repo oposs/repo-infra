@@ -1,4 +1,5 @@
 import json
+import re
 
 import pytest
 from fakeexchange import load_exchange, start_fake
@@ -263,10 +264,10 @@ def test_autolinks_become_links_and_raw_tags_text(fake, tmp_path, capsys):
     readme = "# Ceph\n\nMail <tobi@oetiker.ch> or see <https://x/y>.\nService <device> (<serial>)\n"
     assert created_text(fake, tmp_path, readme) == (
         "# Ceph\n\nMail [tobi@oetiker.ch](mailto:tobi@oetiker.ch) or see [https://x/y](https://x/y).\n"
-        "Service \\<device> (\\<serial>)\n"
+        "Service ‹device› (‹serial›)\n"
     )
     out = capsys.readouterr().out
-    assert "2 autolinks made links" in out and "2 tags escaped" in out
+    assert "2 autolinks made links" in out and "2 tags put in ‹ ›" in out
 
 
 def test_one_change_is_named_in_the_singular(fake, tmp_path, capsys):
@@ -275,9 +276,38 @@ def test_one_change_is_named_in_the_singular(fake, tmp_path, capsys):
 
 
 def test_code_is_left_alone(fake, tmp_path, capsys):
-    readme = "# Ceph\n\nRun `cat <file>` or:\n\n```sh\necho <x> ![a](b) [c](d)\n```\n"
+    readme = "# Ceph\n\nRun `cat file` or:\n\n```sh\necho 2>&1 a < b ![a](b) [c](d)\n```\n"
     assert created_text(fake, tmp_path, readme) == readme
     assert "README.md adapted" not in capsys.readouterr().out
+
+
+# The Exchange refuses a text with a tag in it, in code too: "The description
+# field must not contain HTML markup" (cmk-oposs_cisco_temperature 0.5.2).
+
+
+def test_a_tag_in_code_is_put_in_guillemets(fake, tmp_path, capsys):
+    readme = (
+        "# Ceph\n\nRun `cat <file>` or:\n\n```sh\nmkp install oposs_ceph-<version>.mkp\n"
+        "grep '<<<oposs_ceph>>>' </dev/null\n```\n"
+    )
+    assert created_text(fake, tmp_path, readme) == (
+        "# Ceph\n\nRun `cat ‹file›` or:\n\n```sh\nmkp install oposs_ceph-‹version›.mkp\n"
+        "grep '‹‹‹oposs_ceph›››' ‹/dev/null\n```\n"
+    )
+    assert "4 tags put in ‹ ›" in capsys.readouterr().out
+
+
+def test_an_escaped_tag_loses_its_backslash():
+    assert adapt("a \\<b> c\n")[0] == "a ‹b› c\n"
+
+
+def test_no_text_sent_holds_a_tag():
+    readme = (
+        "# T\n\n<b>x</b> <!-- c --> <javascript:x> [l](<https://x/y>) [m](<docs/my file.md>)\n"
+        "[r]: <https://x/r>\n`<a>`\n```\n<i>\n```\n"
+    )
+    text = adapt(readme)[0]
+    assert not re.search(r"<[A-Za-z/!?]", text), text
 
 
 # The cases of the review of the proof fixes.
@@ -289,14 +319,14 @@ def adapt(text):
 
 def test_an_angle_bracket_target_stays_one_link():
     assert adapt("[l](<https://x/y>) [t](<docs/my file.md>)\n")[0] == (
-        f"[l](<https://x/y>) [t](<{BLOB}docs/my file.md>)\n"
+        f"[l](https://x/y) [t]({BLOB}docs/my%20file.md)\n"
     )
 
 
 def test_a_fence_closes_only_with_its_own_kind():
     readme = "````markdown\n```\n<b>in code</b>\n````\nafter <b>x</b>\n~~~\n```\n<i>\n~~~\n"
     assert adapt(readme)[0] == (
-        "````markdown\n```\n<b>in code</b>\n````\nafter \\<b>x\\</b>\n~~~\n```\n<i>\n~~~\n"
+        "````markdown\n```\n‹b›in code‹/b›\n````\nafter ‹b›x‹/b›\n~~~\n```\n‹i›\n~~~\n"
     )
 
 
@@ -314,14 +344,14 @@ def test_reference_badges_images_and_definitions():
     text, counts = adapt(readme)
     assert text == (
         "[CI][ci] [Shot][s] [Doc][d]\n\n"
-        f"[badge]: https://x/b.svg\n[ci]: https://x/ci\n[s]: {BLOB}shots/a.png\n[d]: <{BLOB}docs/x.md>\n"
+        f"[badge]: https://x/b.svg\n[ci]: https://x/ci\n[s]: {BLOB}shots/a.png\n[d]: {BLOB}docs/x.md\n"
     )
     assert counts["images"] == 2 and counts["links"] == 2
 
 
 def test_a_link_with_another_scheme_becomes_its_text():
     text, counts = adapt("[f](ftp://x/y) and <ftp://x/z>\n")
-    assert text == "f and \\<ftp://x/z>\n"
+    assert text == "f and ‹ftp://x/z›\n"
     assert counts["text"] == 1 and counts["links"] == 0
 
 
