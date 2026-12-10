@@ -16,6 +16,7 @@ import http.cookiejar
 import json
 import os
 import pathlib
+import posixpath
 import random
 import re
 import secrets
@@ -444,7 +445,7 @@ VERSION_STATUS = {0: "awaiting review"}
 # bgp_mon upload, a README of 5294 characters).
 DESCRIPTION_LIMIT = 5000
 HEADING = re.compile(r" {0,3}#{1,6}(\s|$)")
-FENCE = re.compile(r" {0,3}(```|~~~)")
+FENCE = re.compile(r" {0,3}(`{3,}|~{3,})(.*)")
 
 
 def _icon_error(reason):
@@ -483,70 +484,144 @@ def _read_text(path):
 # What the Exchange's Markdown allows (its editor's markdown-config: no img,
 # links with http, https, mailto or tel only, no raw HTML); the second bgp_mon
 # upload was refused with "The description field contains Markdown that is
-# not allowed." Code is left alone.
-BADGE = re.compile(r"\[!\[([^\]]*)\]\([^)]*\)\]\(([^)]*)\)")
-IMAGE = re.compile(r"!\[([^\]]*)\]\(\s*([^)\s]+)[^)]*\)")
-AUTOLINK = re.compile(r"<((?:https?|mailto|tel):[^>\s]+|[^@<>\s]+@[^@<>\s]+\.[^@<>\s]+)>")
-TAG = re.compile(r"(?<!\\)<(?=[A-Za-z/!?])")
-LINK = re.compile(r"(?<!!)\[([^\]]*)\]\(\s*([^)\s]+)([^)]*)\)")
-ABSOLUTE = re.compile(r"(?i)(https?|mailto|tel):|#")
+# not allowed." Code is left alone. One pass over each line, so that no rule
+# rewrites what another one wrote (a review found [t](<https://x>) turned
+# into a nested link when autolinks were a pass of their own).
+TEXT = r"(?:\\.|[^\[\]\n\\])*"
+INLINE = r"\((?:[^()\n]|\([^()\n]*\))*\)"
+REF = r"\[[^\]\n]*\]"
+INLINE_MARKDOWN = re.compile(
+    rf"(?P<badge>\[!\[(?P<ba>{TEXT})\](?:{INLINE}|{REF})?\](?P<bt>{INLINE}|{REF}))"
+    rf"|(?P<image>!\[(?P<ia>{TEXT})\](?P<it>{INLINE}|{REF})?)"
+    rf"|(?P<link>(?<![\\!])\[(?P<la>{TEXT})\](?P<lt>{INLINE}))"
+    r"|(?P<comment><!--.*?-->)"
+    r"|(?P<auto><(?P<au>[A-Za-z][A-Za-z0-9+.-]{1,31}:[^<>\s]+|[^@<>\s:]+@[^@<>\s]+\.[^@<>\s]+)>)"
+    r"|(?P<tag>(?<!\\)<(?=[A-Za-z/!?]))"
+)
+DEFINITION = re.compile(
+    r"(?P<head> {0,3}\[[^\]\n]+\]:[ \t]*)(?P<url><[^>\n]*>|\S+)(?P<rest>.*)", re.S
+)
+SCHEME = re.compile(r"[A-Za-z][A-Za-z0-9+.-]*:")
+ALLOWED_SCHEMES = ("http", "https", "mailto", "tel")
 CODE_SPAN = re.compile(r"(`+).*?\1")
+
+
+def _prose_lines(text):
+    """The lines of text, each with whether it is prose: not inside a fenced
+    code block. A fence closes only with its own character, at least as long
+    and with nothing after it, as CommonMark has it."""
+    fence = None
+    for line in text.splitlines(keepends=True):
+        m = FENCE.match(line)
+        if fence is None:
+            if m and not (m.group(1)[0] == "`" and "`" in m.group(2)):
+                fence = (m.group(1)[0], len(m.group(1)))
+                yield line, False
+            else:
+                yield line, True
+        else:
+            if (
+                m
+                and m.group(1)[0] == fence[0]
+                and len(m.group(1)) >= fence[1]
+                and not m.group(2).strip()
+            ):
+                fence = None
+            yield line, False
 
 
 def _adapt(text, blob):
     """README.md in the Markdown the Exchange takes: an image becomes a link
     to it (a linked badge its link), a relative link points at the release
-    commit under blob, an autolink becomes a link and a raw tag text. Returns
+    commit under blob, a link with another scheme becomes its text, an
+    autolink becomes a link, a raw tag text and an HTML comment goes. Returns
     the text and the count of each change."""
-    counts = {"images": 0, "links": 0, "autolinks": 0, "tags": 0}
+    counts = dict.fromkeys(ADAPTED, 0)
 
-    def badge(m):
-        counts["images"] += 1
-        return f"[{m.group(1)}]({m.group(2)})"
+    def absolute(url):
+        """url as the Exchange takes it; None for a scheme it refuses."""
+        if not url or url.startswith("#"):
+            return url
+        scheme = SCHEME.match(url)
+        if scheme:
+            return url if scheme.group(0)[:-1].lower() in ALLOWED_SCHEMES else None
+        path = posixpath.normpath(url.lstrip("/"))
+        while path == ".." or path.startswith("../"):
+            path = path[3:]
+        counts["links"] += 1
+        return blob + ("" if path in (".", "") else path)
 
-    def image(m):
-        counts["images"] += 1
-        return f"[{m.group(1) or m.group(2)}]({m.group(2)})"
+    def target(inline):
+        """The inline target (url "title") with its url made absolute; None
+        when the url has a scheme the Exchange refuses."""
+        inner = inline[1:-1].strip()
+        if inner.startswith("<") and ">" in inner:
+            end = inner.index(">")
+            url, rest, angle = inner[1:end], inner[end + 1 :], True
+        else:
+            url, _, rest = inner.partition(" ")
+            rest, angle = (" " + rest if rest else ""), False
+        fixed = absolute(url)
+        if fixed is None:
+            return None
+        return f"(<{fixed}>{rest})" if angle else f"({fixed}{rest})"
 
-    def autolink(m):
-        counts["autolinks"] += 1
-        target = m.group(1)
-        if "@" in target and ":" not in target:
-            return f"[{target}](mailto:{target})"
-        return f"[{target}]({target})"
-
-    def tag(m):
+    def one(m):
+        if m.group("badge"):
+            counts["images"] += 1
+            to = m.group("bt")
+            to = target(to) if to.startswith("(") else to
+            return m.group("ba") if to is None else f"[{m.group('ba')}]{to}"
+        if m.group("image"):
+            counts["images"] += 1
+            alt, to = m.group("ia"), m.group("it") or ""
+            if to.startswith("("):
+                fixed = target(to)
+                if fixed is None:
+                    return alt
+                return f"[{alt or to[1:-1].strip()}]{fixed}"
+            return f"[{alt}]{to}"
+        if m.group("link"):
+            fixed = target(m.group("lt"))
+            if fixed is None:
+                counts["text"] += 1
+                return m.group("la")
+            return f"[{m.group('la')}]{fixed}"
+        if m.group("comment"):
+            counts["comments"] += 1
+            return ""
+        if m.group("auto"):
+            to = m.group("au")
+            if "@" in to and not SCHEME.match(to):
+                counts["autolinks"] += 1
+                return f"[{to}](mailto:{to})"
+            if absolute(to) is None:
+                counts["tags"] += 1
+                return "\\" + m.group(0)
+            counts["autolinks"] += 1
+            return f"[{to}]({to})"
         counts["tags"] += 1
         return "\\<"
 
-    def link(m):
-        url = m.group(2)
-        if ABSOLUTE.match(url):
-            return m.group(0)
-        counts["links"] += 1
-        return f"[{m.group(1)}]({urllib.parse.urljoin(blob, url.lstrip('/'))}{m.group(3)})"
-
-    def prose(part):
-        part = BADGE.sub(badge, part)
-        part = IMAGE.sub(image, part)
-        part = AUTOLINK.sub(autolink, part)
-        part = TAG.sub(tag, part)
-        return LINK.sub(link, part)
-
     out = []
-    fenced = False
-    for line in text.splitlines(keepends=True):
-        if FENCE.match(line):
-            fenced = not fenced
+    for line, prose in _prose_lines(text):
+        if not prose:
             out.append(line)
-        elif fenced:
-            out.append(line)
-        else:
-            pieces, last = [], 0
-            for m in CODE_SPAN.finditer(line):
-                pieces += [prose(line[last : m.start()]), m.group(0)]
-                last = m.end()
-            out.append("".join(pieces) + prose(line[last:]))
+            continue
+        definition = DEFINITION.fullmatch(line)
+        if definition:
+            url = definition.group("url")
+            angle = url.startswith("<")
+            fixed = absolute(url[1:-1] if angle else url)
+            if fixed is not None:
+                url = f"<{fixed}>" if angle else fixed
+            out.append(definition.group("head") + url + definition.group("rest"))
+            continue
+        pieces, last = [], 0
+        for m in CODE_SPAN.finditer(line):
+            pieces += [INLINE_MARKDOWN.sub(one, line[last : m.start()]), m.group(0)]
+            last = m.end()
+        out.append("".join(pieces) + INLINE_MARKDOWN.sub(one, line[last:]))
     return "".join(out), counts
 
 
@@ -555,6 +630,8 @@ ADAPTED = {
     "links": ("relative link made absolute", "relative links made absolute"),
     "autolinks": ("autolink made a link", "autolinks made links"),
     "tags": ("tag escaped", "tags escaped"),
+    "comments": ("HTML comment removed", "HTML comments removed"),
+    "text": ("link with another scheme made text", "links with another scheme made text"),
 }
 
 
@@ -564,14 +641,11 @@ def _description(text, link):
     full README. Returns the text and whether it was cut."""
     if len(text) <= DESCRIPTION_LIMIT:
         return text, False
-    note = f"\n\nThe full README is at [{link}]({link}).\n"
+    note = f"\n\nThe full README is on [GitHub]({link}).\n"
     cut = None
-    fenced = False
     position = 0
-    for line in text.splitlines(keepends=True):
-        if FENCE.match(line):
-            fenced = not fenced
-        elif not fenced and position and HEADING.match(line):
+    for line, prose in _prose_lines(text):
+        if prose and position and HEADING.match(line):
             if len(text[:position].rstrip()) + len(note) > DESCRIPTION_LIMIT:
                 break
             cut = position

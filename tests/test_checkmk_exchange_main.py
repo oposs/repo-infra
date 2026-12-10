@@ -206,7 +206,7 @@ def test_a_long_readme_is_cut_at_the_last_heading_that_fits(fake, tmp_path, caps
     [post] = uploads(fake)
     sent = post["body"]["description"]
     kept = ("# Ceph\n\n" + section("A", 2000) + section("B", 2000)).rstrip()
-    assert sent == kept + f"\n\nThe full README is at [{REPO_URL}]({REPO_URL}).\n"
+    assert sent == kept + f"\n\nThe full README is on [GitHub]({REPO_URL}).\n"
     assert len(sent) <= 5000
     out = capsys.readouterr().out
     assert f"README.md cut at a heading to {len(sent)} of {len(readme)} characters" in out
@@ -278,3 +278,57 @@ def test_code_is_left_alone(fake, tmp_path, capsys):
     readme = "# Ceph\n\nRun `cat <file>` or:\n\n```sh\necho <x> ![a](b) [c](d)\n```\n"
     assert created_text(fake, tmp_path, readme) == readme
     assert "README.md adapted" not in capsys.readouterr().out
+
+
+# The cases of the review of the proof fixes.
+
+
+def adapt(text):
+    return exchange._adapt(text, BLOB)
+
+
+def test_an_angle_bracket_target_stays_one_link():
+    assert adapt("[l](<https://x/y>) [t](<docs/my file.md>)\n")[0] == (
+        f"[l](<https://x/y>) [t](<{BLOB}docs/my file.md>)\n"
+    )
+
+
+def test_a_fence_closes_only_with_its_own_kind():
+    readme = "````markdown\n```\n<b>in code</b>\n````\nafter <b>x</b>\n~~~\n```\n<i>\n~~~\n"
+    assert adapt(readme)[0] == (
+        "````markdown\n```\n<b>in code</b>\n````\nafter \\<b>x\\</b>\n~~~\n```\n<i>\n~~~\n"
+    )
+
+
+def test_the_cut_does_not_land_inside_a_code_block():
+    readme = "# T\n\n" + "a" * 100 + "\n## Code\n```\n~~~\n# inside\n" + "b" * 5000 + "\n```\n## Next\n"
+    text, cut = exchange._description(readme, "https://x#readme")
+    assert cut and text.startswith("# T\n\n" + "a" * 100 + "\n\nThe full README")
+
+
+def test_reference_badges_images_and_definitions():
+    readme = (
+        "[![CI][badge]][ci] ![Shot][s] [Doc][d]\n\n"
+        "[badge]: https://x/b.svg\n[ci]: https://x/ci\n[s]: shots/a.png\n[d]: <docs/x.md>\n"
+    )
+    text, counts = adapt(readme)
+    assert text == (
+        "[CI][ci] [Shot][s] [Doc][d]\n\n"
+        f"[badge]: https://x/b.svg\n[ci]: https://x/ci\n[s]: {BLOB}shots/a.png\n[d]: <{BLOB}docs/x.md>\n"
+    )
+    assert counts["images"] == 2 and counts["links"] == 2
+
+
+def test_a_link_with_another_scheme_becomes_its_text():
+    text, counts = adapt("[f](ftp://x/y) and <ftp://x/z>\n")
+    assert text == "f and \\<ftp://x/z>\n"
+    assert counts["text"] == 1 and counts["links"] == 0
+
+
+def test_a_parent_path_keeps_the_commit():
+    assert adapt("[t](../x.md)\n")[0] == f"[t]({BLOB}x.md)\n"
+
+
+def test_an_html_comment_is_removed():
+    text, counts = adapt("a <!-- hidden --> b\n")
+    assert text == "a  b\n" and counts["comments"] == 1
