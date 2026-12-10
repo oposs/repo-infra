@@ -14,6 +14,13 @@ pull request adds its entry as a file in `CHANGES.d/new/`,
 `CHANGES.d/changed/` or `CHANGES.d/fixed/`. The release pull request moves
 the entries into this file.
 
+## 2.20.1 - 2026-12-10
+
+### Fixed
+
+- When `ri-publish-cpan` could not read the release's assets from GitHub, for example on an "HTTP 502" answer, the job failed with "the release vX.Y.Z carries no .tar.gz", although the release had its tarball. The job now fails with GitHub's own error, and a re-run is the fix.
+- The first release of a Checkmk plugin not yet on the Exchange failed in `ri-publish-checkmk-exchange` with "the Exchange refused the upload: description: The description field must not contain HTML markup." when its README held an angle-bracket placeholder such as `<version>`, also inside a code block. Such placeholders now reach the Exchange as `‹version›`, and a link written as `[text](<url>)` loses its angle brackets.
+
 ## 2.20.0 - 2026-12-10
 
 ### New
