@@ -9,7 +9,7 @@
 # Call:
 #   checkmk-exchange:
 #     needs: [publish, finalize]
-#     if: needs.publish.outputs.release_id != ''
+#     if: needs.publish.outputs.release_id != '' && needs.publish.outputs.checkmk_exchange != 'false'
 #     uses: oposs/repo-infra/.github/workflows/ri-publish-checkmk-exchange.yml@v2
 #     permissions:
 #       contents: read
@@ -25,11 +25,18 @@
 # the icon of checkmk_exchange_icon, both read at the release commit, when the
 # Exchange has no package of that name yet. README.md is put into the Markdown
 # the Exchange takes first: images become links, relative links point at the
-# release commit, autolinks become links and raw tags are escaped. A text over
+# release commit, autolinks become links and every tag, in code too, gets
+# guillemets for angle brackets (<version> becomes ‹version›). A text over
 # the Exchange's 5000 characters is then cut at a heading and ends with a link
 # to the full README.
 # Checkmk reviews every new version
 # and package before the Exchange shows it.
+#
+# The release pull request decides whether the job runs: with the label
+# no-checkmk-exchange, ri-publish-tag reports checkmk_exchange false and the
+# job is skipped. Create release PR sets the label when its checkmk_exchange
+# box is cleared; the box's default in release-pr.yml is the plugin's own
+# choice, false for a plugin that stays off the Exchange.
 #
 # The job runs after finalize, not before it: the Exchange has no API, and the
 # upload copies what a browser does, so a change to the site can fail it on a

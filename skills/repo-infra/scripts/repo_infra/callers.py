@@ -426,6 +426,60 @@ def finalize_problems(docs, pieces):
     return found
 
 
+EXCHANGE, MKP = "ri-publish-checkmk-exchange", "ri-release-mkp"
+EXCHANGE_INPUT = "checkmk_exchange"
+
+
+def checkmk_exchange_problems(docs, pieces):
+    """D42: a Checkmk plugin (one that calls ri-release-mkp) calls the Exchange
+    piece with the guard of its Call: header, and release-pr.yml offers the
+    boolean checkmk_exchange and hands it to finish. The box's default is the
+    plugin's own choice: false keeps a plugin off the Exchange."""
+    piece = pieces.get(EXCHANGE)
+    if piece is None or not calls(docs, f"{MKP}.yml"):
+        return []
+    publish = jobs(docs.get("release-publish.yml"))
+    called = [job for job in publish.values()
+              if normal_uses(job.get("uses")) == f"{EXCHANGE}.yml"]
+    if not called:
+        return [("release-publish.yml",
+                 f"calls no {EXCHANGE}; every Checkmk plugin calls it (its Call: in the "
+                 "catalogue). To keep the plugin off the Exchange, set the default of "
+                 f"release-pr.yml's {EXCHANGE_INPUT} box to false")]
+    found = []
+    snippet = workflow.load(piece.header.get("Call", ""))
+    pattern = next(iter(snippet.values()), None) if isinstance(snippet, dict) else None
+    wanted = conjuncts(pattern.get("if", "")) if isinstance(pattern, dict) else []
+    for job in called:
+        terms = conjuncts(job.get("if", ""))
+        if any(term not in terms for term in wanted):
+            found.append(("release-publish.yml",
+                          f"the {EXCHANGE} job lacks `if: {pattern['if']}`; the label "
+                          "no-checkmk-exchange on a release pull request would not stop "
+                          "the upload"))
+    doc = docs.get("release-pr.yml")
+    if not isinstance(doc, dict):
+        return found
+    _, dispatch = _event(doc, "workflow_dispatch")
+    inputs = dispatch.get("inputs") if isinstance(dispatch.get("inputs"), dict) else {}
+    box = inputs.get(EXCHANGE_INPUT)
+    if not isinstance(box, dict) or box.get("type") != "boolean":
+        found.append(("release-pr.yml",
+                      f"has no boolean input {EXCHANGE_INPUT}; Create release PR cannot "
+                      "choose whether the release goes to the Checkmk Exchange. Add it "
+                      "with the plugin's default (assets/callers/release-pr.yml shows it)"))
+        return found
+    for job in jobs(doc).values():
+        if normal_uses(job.get("uses")) == f"{FINISH}.yml":
+            given = job.get("with") if isinstance(job.get("with"), dict) else {}
+            if _expression(given.get(EXCHANGE_INPUT, "")) != f"inputs.{EXCHANGE_INPUT}":
+                found.append(("release-pr.yml",
+                              f"finish does not pass {EXCHANGE_INPUT}: "
+                              f"${{{{ inputs.{EXCHANGE_INPUT} }}}}; a cleared box would "
+                              "still upload"))
+    return found
+
+
 def release_skip_problems(docs, assets=ASSETS):
     """D31: every job of ci.yml but ci-passed skips the pull_request run of
     the release pull request Create release PR opened. That run parks as
@@ -827,6 +881,7 @@ def validate(docs, pieces, assets=ASSETS, home=False):
              + release_skip_problems(docs, assets)
              + release_pr_problems(docs, pieces)
              + finalize_problems(docs, pieces)
+             + checkmk_exchange_problems(docs, pieces)
              + frame_problems(docs, pieces)
              + ref_contract_problems(docs, piece_files)
              + ref_passing_problems(docs, remote_docs)

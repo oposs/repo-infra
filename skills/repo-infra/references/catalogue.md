@@ -710,7 +710,7 @@ Called as `oposs/repo-infra/.github/workflows/ri-publish-checkmk-exchange.yml@v2
 ```yaml
 checkmk-exchange:
   needs: [publish, finalize]
-  if: needs.publish.outputs.release_id != ''
+  if: needs.publish.outputs.release_id != '' && needs.publish.outputs.checkmk_exchange != 'false'
   uses: oposs/repo-infra/.github/workflows/ri-publish-checkmk-exchange.yml@v2
   permissions:
     contents: read
@@ -866,7 +866,7 @@ Called as `oposs/repo-infra/.github/workflows/ri-publish-tag.yml@v2`.
 
 **The repository supplies:** version_files and moving_major_tag in .github/repo-infra.json.
 
-**Outputs:** `version`, `tag`, `release_id`, `head`
+**Outputs:** `version`, `tag`, `release_id`, `head`, `checkmk_exchange`
 
 **Permissions it needs:** contents: write, pull-requests: read
 
@@ -936,6 +936,7 @@ Called as `oposs/repo-infra/.github/workflows/ri-release-finish.yml@v2`.
 | `date` | string | yes |  | The release date, from prepare. |
 | `head` | string | yes |  | The release branch head, from prepare. |
 | `base` | string | yes |  | The dispatched main commit, from prepare. |
+| `checkmk_exchange` | boolean | no | `true` | A Checkmk plugin passes its checkmk_exchange box; false labels the release pull request no-checkmk-exchange, and the merge then uploads nothing to the Checkmk Exchange (D42). |
 
 **Permissions it needs:** actions: write, checks: write, contents: write, pull-requests: write, statuses: write
 

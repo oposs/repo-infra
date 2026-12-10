@@ -60,7 +60,8 @@ def test_it_reads_only():
 def test_the_call_snippet_runs_after_finalize():
     text = PIECE.read_text(encoding="utf-8")
     assert "#     needs: [publish, finalize]\n" in text
-    assert "#     if: needs.publish.outputs.release_id != ''\n" in text
+    assert ("#     if: needs.publish.outputs.release_id != '' && "
+            "needs.publish.outputs.checkmk_exchange != 'false'\n") in text
     assert ("#       CHECKMK_EXCHANGE_TOTP: ${{ secrets.CHECKMK_EXCHANGE_TOTP }}\n"
             in text)
     assert "needs" not in job() and "if" not in job()

@@ -1319,3 +1319,102 @@ def test_a_finish_job_without_actions_write_is_a_problem(tmp_path):
     found = problems_of(tmp_path, "release-pr.yml",
                         text.replace(grant, "      checks: write\n    with:\n      version:"))
     assert any(d.startswith("job finish grants") and "actions: write" in d for d in found), found
+
+
+# --- the Checkmk Exchange choice (D42) ---------------------------------------
+
+PLUGIN_PUBLISH = """\
+on:
+  push:
+    branches: [main]
+jobs:
+  publish:
+    uses: oposs/repo-infra/.github/workflows/ri-publish-tag.yml@v2
+  finalize:
+    needs: [publish]
+    if: needs.publish.outputs.release_id != ''
+    uses: oposs/repo-infra/.github/workflows/ri-publish-finalize.yml@v2
+  checkmk-exchange:
+    needs: [publish, finalize]
+    if: needs.publish.outputs.release_id != '' && needs.publish.outputs.checkmk_exchange != 'false'
+    uses: oposs/repo-infra/.github/workflows/ri-publish-checkmk-exchange.yml@v2
+"""
+
+PLUGIN_RELEASE_PR = """\
+on:
+  workflow_dispatch:
+    inputs:
+      release_type:
+        type: choice
+        options: [bugfix, feature, major]
+      checkmk_exchange:
+        description: Upload to the Checkmk Exchange
+        type: boolean
+        default: false
+jobs:
+  prepare:
+    uses: oposs/repo-infra/.github/workflows/ri-release-prepare.yml@v2
+  finish:
+    needs: [prepare]
+    uses: oposs/repo-infra/.github/workflows/ri-release-finish.yml@v2
+    with:
+      checkmk_exchange: ${{ inputs.checkmk_exchange }}
+"""
+
+PLUGIN_BUILD = """\
+on: workflow_call
+jobs:
+  mkp:
+    uses: oposs/repo-infra/.github/workflows/ri-release-mkp.yml@v2
+"""
+
+
+def exchange_problems(publish=PLUGIN_PUBLISH, release_pr=PLUGIN_RELEASE_PR, build=PLUGIN_BUILD):
+    docs = {"release-publish.yml": workflow.load(publish),
+            "release-pr.yml": workflow.load(release_pr),
+            "release-build.yml": workflow.load(build)}
+    return callers.checkmk_exchange_problems(docs, load_pieces())
+
+
+def test_a_plugin_with_the_box_and_the_guard_has_no_problem():
+    assert exchange_problems() == []
+
+
+def test_the_box_default_is_the_plugins_choice():
+    assert exchange_problems(
+        release_pr=PLUGIN_RELEASE_PR.replace("default: false", "default: true")) == []
+
+
+def test_a_repository_without_an_mkp_needs_no_exchange():
+    assert exchange_problems(build="on: workflow_call\njobs: {}\n",
+                             publish="jobs: {}\n") == []
+
+
+def test_a_plugin_without_the_exchange_job_is_told_how_to_stay_off():
+    publish = PLUGIN_PUBLISH.split("  checkmk-exchange:")[0]
+    [(name, detail)] = exchange_problems(publish=publish)
+    assert name == "release-publish.yml"
+    assert "calls no ri-publish-checkmk-exchange" in detail
+    assert "default of release-pr.yml's checkmk_exchange box to false" in detail
+
+
+def test_the_exchange_job_without_the_label_guard_is_a_problem():
+    publish = PLUGIN_PUBLISH.replace(
+        " && needs.publish.outputs.checkmk_exchange != 'false'", "")
+    [(name, detail)] = exchange_problems(publish=publish)
+    assert name == "release-publish.yml" and "no-checkmk-exchange" in detail
+
+
+def test_a_release_pr_without_the_box_is_a_problem():
+    release_pr = PLUGIN_RELEASE_PR.replace(
+        "      checkmk_exchange:\n        description: Upload to the Checkmk Exchange\n"
+        "        type: boolean\n        default: false\n", "")
+    [(name, detail)] = exchange_problems(release_pr=release_pr)
+    assert name == "release-pr.yml" and "has no boolean input checkmk_exchange" in detail
+
+
+def test_a_box_finish_never_sees_is_a_problem():
+    release_pr = PLUGIN_RELEASE_PR.replace(
+        "    with:\n      checkmk_exchange: ${{ inputs.checkmk_exchange }}\n", "")
+    [(name, detail)] = exchange_problems(release_pr=release_pr)
+    assert name == "release-pr.yml" and "finish does not pass checkmk_exchange" in detail
