@@ -1,1 +1,0 @@
-- When `ri-publish-cpan` could not read the release's assets from GitHub, for example on an "HTTP 502" answer, the job failed with "the release vX.Y.Z carries no .tar.gz", although the release had its tarball. The job now fails with GitHub's own error, and a re-run is the fix.
