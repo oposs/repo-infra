@@ -160,6 +160,13 @@ exchange.checkmk.com/packages/new shows it, for example `"Storage"`, and a
 Exchange takes no images, no raw HTML and no relative links, so images become
 links, relative links point at the release commit, and every tag, in code
 too, gets guillemets for angle brackets (`<version>` becomes `‹version›`).
+Create release PR of a Checkmk plugin has a box "Upload to the Checkmk
+Exchange" (input `checkmk_exchange`, handed to `finish`); its default in
+`release-pr.yml` is the plugin's choice, `false` for a plugin that stays off
+the Exchange. A cleared box labels the release pull request
+`no-checkmk-exchange`; the label decides at the merge, and adding or removing
+it before then changes the outcome. The Exchange job's `if:` reads
+`needs.publish.outputs.checkmk_exchange`.
 It takes 5000 characters; a longer README is cut at a heading and ends with a
 link to the full README on GitHub. Checkmk
 reviews every new version and every new package before the Exchange shows it,
