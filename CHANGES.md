@@ -14,6 +14,13 @@ pull request adds its entry as a file in `CHANGES.d/new/`,
 `CHANGES.d/changed/` or `CHANGES.d/fixed/`. The release pull request moves
 the entries into this file.
 
+## 2.21.0 - 2026-12-10
+
+### New
+
+- Create release PR of a Checkmk plugin can skip the Checkmk Exchange: a box "Upload to the Checkmk Exchange" sits beside the release type, and its default is set per plugin in `release-pr.yml` (`false` keeps a plugin off the Exchange). A cleared box puts the label `no-checkmk-exchange` on the release pull request, the Exchange job then shows as skipped, and adding or removing the label before the merge changes that.
+- `check` reports a Checkmk plugin whose `release-publish.yml` does not call `ri-publish-checkmk-exchange`, whose Exchange job lacks the new `if:` condition, or whose `release-pr.yml` lacks the `checkmk_exchange` box.
+
 ## 2.20.1 - 2026-12-10
 
 ### Fixed
