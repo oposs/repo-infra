@@ -145,10 +145,15 @@ and links with http, https, mailto or tel only; the second bgp_mon upload was
 refused with "The description field contains Markdown that is not allowed."):
 an image becomes a link to it, a linked badge its link, a relative link points
 at the release commit's blob (also in a reference definition), a link with a
-scheme the Exchange refuses becomes its text, an autolink becomes a link, a
-raw tag is escaped and an HTML comment is removed; fenced code (closed only by
-a fence of its own kind, as CommonMark has it) and code spans are left alone
-(owner's ruling 2026-12-09). The rewrite is one pass per line, so no rule
+scheme the Exchange refuses becomes its text, an autolink becomes a link, an
+angle-bracket link target loses its brackets, and an HTML comment is removed;
+fenced code (closed only by a fence of its own kind, as CommonMark has it) and
+code spans keep their Markdown (owner's ruling 2026-12-09). A tag, in prose and
+in code alike, has its angle brackets made guillemets (`<version>` becomes
+`‹version›`): the first upload of cmk-oposs_cisco_temperature 0.5.2 was refused
+with "The description field must not contain HTML markup." for `<version>` in
+a code block, so a backslash escape or an entity (shown as itself in code) does
+not do. The rewrite is one pass per line, so no rule
 rewrites what another wrote. Indented code blocks are not recognised and get
 the same rewrite (review of the proof fixes, accepted as rare). The notice counts
 each change. A README whose first heading already comes too late fails and
