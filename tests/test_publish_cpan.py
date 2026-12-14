@@ -164,6 +164,9 @@ while [ $# -gt 0 ]; do
   shift
 done
 echo "$path" >> "$FIXTURES/gh.log"
+if [ -n "${GH_FAIL:-}" ] && [[ "$path" == $GH_FAIL ]]; then
+  echo "HTTP 502: Bad Gateway" >&2; exit 1
+fi
 case "$path" in
   */releases/assets/*) printf 'bytes of %s' "${path##*/}"; exit 0 ;;
   */assets) json="$FIXTURES/assets.json" ;;
@@ -173,7 +176,7 @@ jq -r "$jq_expr" "$json"
 '''
 
 
-def _fetch(tmp_path, assets, tag="v0.62.3"):
+def _fetch(tmp_path, assets, tag="v0.62.3", fail=""):
     if shutil.which("jq") is None:
         pytest.skip("jq is not installed")
     fixtures = tmp_path / "fixtures"
@@ -182,7 +185,7 @@ def _fetch(tmp_path, assets, tag="v0.62.3"):
     (fixtures / "assets.json").write_text(json.dumps(
         [{"id": 100 + i, "name": name} for i, name in enumerate(assets)]))
     proc = _run(tmp_path, "Fetch the tarball from the draft release",
-                {"GH_TOKEN": "t", "RELEASE_ID": "7", "FIXTURES": str(fixtures)},
+                {"GH_TOKEN": "t", "RELEASE_ID": "7", "FIXTURES": str(fixtures), "GH_FAIL": fail},
                 {"gh": GH})
     proc.gh = (fixtures / "gh.log").read_text().split() if (fixtures / "gh.log").exists() else []
     return proc
@@ -211,6 +214,14 @@ def test_a_release_without_exactly_one_tarball_of_its_version_uploads_nothing(
     assert proc.returncode == 1 and message in proc.stderr, proc.stderr
     assert "file" not in proc.outputs
     assert not any("/releases/assets/" in p for p in proc.gh)
+
+
+def test_a_failed_asset_listing_fails_the_job_as_itself(tmp_path):
+    proc = _fetch(tmp_path, ["CallBackery-0.62.3.tar.gz"], fail="*/assets")
+    assert proc.returncode != 0
+    assert "HTTP 502: Bad Gateway" in proc.stderr
+    assert "carries no .tar.gz" not in proc.stderr, proc.stderr
+    assert "file" not in proc.outputs
 
 
 # The stand-in for cpan-upload records its arguments and the config file it was

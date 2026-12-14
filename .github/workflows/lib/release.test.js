@@ -258,6 +258,36 @@ test('releasePrMergeCommit takes the release merged last, in any listing order',
   }
 });
 
+test('checkmkExchangeWanted is false only for a merged release pull request with the label', () => {
+  const opts = { fullName: REPO, tag: 'v1.2.0' };
+  const labelled = (pr, ...names) => ({ ...pr, labels: names.map((name) => ({ name })) });
+  assert.equal(r.checkmkExchangeWanted([merged('release/v1.2.0', 'm')], opts), true);
+  assert.equal(r.checkmkExchangeWanted(
+    [labelled(merged('release/v1.2.0', 'm'), 'release', 'no-checkmk-exchange')], opts), false);
+  assert.equal(r.checkmkExchangeWanted([], opts), true);
+  // The label on an abandoned attempt or on another version does not count.
+  assert.equal(r.checkmkExchangeWanted([
+    labelled(merged('release/v1.2.0', 'x', { mergedAt: null }), 'no-checkmk-exchange'),
+    labelled(merged('release/v1.1.0', 'y'), 'no-checkmk-exchange'),
+    merged('release/v1.2.0', 'm'),
+  ], opts), true);
+  // Released again: the pull request merged last decides.
+  assert.equal(r.checkmkExchangeWanted([
+    merged('release/v1.2.0', 'first', { mergedAt: '2026-10-01T10:00:00Z' }),
+    labelled(merged('release/v1.2.0', 'again', { mergedAt: '2026-10-02T09:00:00Z' }),
+      'no-checkmk-exchange'),
+  ], opts), false);
+});
+
+test('checkmkExchangeLines say what the merge does, only where the Exchange is called', () => {
+  assert.deepEqual(r.checkmkExchangeLines({ calls: false, wanted: true }), []);
+  assert.deepEqual(r.checkmkExchangeLines({ calls: false, wanted: false }), []);
+  assert.match(r.checkmkExchangeLines({ calls: true, wanted: true })[0],
+    /^- merging uploads the MKP to the Checkmk Exchange; add the label `no-checkmk-exchange`/);
+  assert.match(r.checkmkExchangeLines({ calls: true, wanted: false })[0],
+    /^- carries the label `no-checkmk-exchange`: merging uploads nothing/);
+});
+
 test('treeVerdict passes equal trees, also after a squash merge', () => {
   assert.equal(r.treeVerdict({ tag: 'v1.2.0', head: 'h', mergeSha: 'squash', mergeTree: 't',
     headTree: 't' }), null);

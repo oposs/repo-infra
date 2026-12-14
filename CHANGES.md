@@ -14,6 +14,28 @@ pull request adds its entry as a file in `CHANGES.d/new/`,
 `CHANGES.d/changed/` or `CHANGES.d/fixed/`. The release pull request moves
 the entries into this file.
 
+## 2.21.0 - 2026-12-10
+
+### New
+
+- Create release PR of a Checkmk plugin can skip the Checkmk Exchange: a box "Upload to the Checkmk Exchange" sits beside the release type, and its default is set per plugin in `release-pr.yml` (`false` keeps a plugin off the Exchange). A cleared box puts the label `no-checkmk-exchange` on the release pull request, the Exchange job then shows as skipped, and adding or removing the label before the merge changes that.
+- `check` reports a Checkmk plugin whose `release-publish.yml` does not call `ri-publish-checkmk-exchange`, whose Exchange job lacks the new `if:` condition, or whose `release-pr.yml` lacks the `checkmk_exchange` box.
+
+## 2.20.1 - 2026-12-10
+
+### Fixed
+
+- When `ri-publish-cpan` could not read the release's assets from GitHub, for example on an "HTTP 502" answer, the job failed with "the release vX.Y.Z carries no .tar.gz", although the release had its tarball. The job now fails with GitHub's own error, and a re-run is the fix.
+- The first release of a Checkmk plugin not yet on the Exchange failed in `ri-publish-checkmk-exchange` with "the Exchange refused the upload: description: The description field must not contain HTML markup." when its README held an angle-bracket placeholder such as `<version>`, also inside a code block. Such placeholders now reach the Exchange as `‹version›`, and a link written as `[text](<url>)` loses its angle brackets.
+
+## 2.20.0 - 2026-12-10
+
+### New
+
+- `ri-publish-checkmk-exchange` uploads the release's MKP to exchange.checkmk.com, as a new version of the plugin or as a new package, and Checkmk reviews it before the Exchange shows it. It needs the secrets `CHECKMK_EXCHANGE_REMEMBER` and `CHECKMK_EXCHANGE_TOTP`, and a new package also needs the key `checkmk_exchange_icon` in `.github/repo-infra.json`.
+- The job runs after the release is published, so a failed upload leaves the release published and shows as a red job. A re-run uploads nothing the Exchange already holds.
+- For a new package, the text on the Exchange is the plugin's README.md with images turned into links and relative links pointed at GitHub, and a README over the Exchange's 5000 characters is cut at a heading and ends with a link to the full README. The job's notice says what it changed.
+
 ## 2.19.0 - 2026-12-06
 
 ### New

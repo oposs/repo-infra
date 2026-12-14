@@ -51,7 +51,7 @@ specified actions and reusable workflows".
    - CI: the pieces `ci.yml` calls, and the `rust` key or other config they need.
    - Release targets: every target of `native-targets` the program builds for.
    - Packages and channels: `.deb` and `.rpm` through `ri-release-nfpm` and
-     `ri-publish-gitea`, the Homebrew formula, crates.io, CPAN.
+     `ri-publish-gitea`, the Homebrew formula, crates.io, CPAN, the Checkmk Exchange.
    - Documentation: the manual, the README (`readme-current`, `badges`,
      `install-text`), the demo or the screenshot, the `writing-style` review.
 
@@ -196,7 +196,8 @@ project's own `release-build-local.yml`.
 `release-publish.yml` triggers on `push` to `main` with `paths: [CHANGES.md]`,
 carries `concurrency:` with `group: release-publish` and `cancel-in-progress:
 false`, and has one job `publish` calling `ri-publish-tag`, the publish pieces
-(`ri-publish-crates-io`, `ri-publish-gitea`, `ri-publish-cpan`) and the closing job `finalize`
+(`ri-publish-crates-io`, `ri-publish-gitea`, `ri-publish-cpan`,
+`ri-publish-checkmk-exchange`) and the closing job `finalize`
 calling `ri-publish-finalize`. The concurrency group keeps two publish runs
 from overlapping; without it a second merge starts a run while the first is
 still attaching files. The file has no `workflow_dispatch` trigger on purpose:
@@ -478,7 +479,10 @@ Candidates a repository's files suggest but do not decide:
   with `package` naming that main package, and `ri-release-nfpm` and
   `ri-release-homebrew` as for Rust.
 - `.mkp-builder.ini` suggests `ri-release-mkp` beside `ri-ci-checkmk-plugin`,
-  with `*.mkp` in `release_assets`.
+  with `*.mkp` in `release_assets`, and `ri-publish-checkmk-exchange` when the
+  plugin is on exchange.checkmk.com, with the secrets `CHECKMK_EXCHANGE_REMEMBER`
+  and `CHECKMK_EXCHANGE_TOTP` and, for a plugin not yet there,
+  `checkmk_exchange_icon` (`references/conventions.md`).
 - `book.toml` is a documentation site. No piece covers it.
 
 ## Administration items

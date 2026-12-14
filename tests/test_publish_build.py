@@ -18,9 +18,10 @@ AT_HEAD_OLD = "# Changes\n\n## [Unreleased]\n\n## 1.1.0 - 2026-09-01\n"
 MERGE = "e" * 40
 
 
-def merged_pr(sha=MERGE, ref="release/v1.2.0", login="github-actions[bot]"):
+def merged_pr(sha=MERGE, ref="release/v1.2.0", login="github-actions[bot]", labels=()):
     return {"number": 9, "user": {"login": login}, "merged_at": "2026-10-01T10:00:00Z",
-            "merge_commit_sha": sha, "head": {"ref": ref, "repo": {"full_name": "o/r"}}}
+            "merge_commit_sha": sha, "head": {"ref": ref, "repo": {"full_name": "o/r"}},
+            "labels": [{"name": n} for n in labels]}
 
 
 def piece(name):
@@ -131,7 +132,7 @@ def test_case_3_tags_the_recorded_head_not_the_merge_commit(tmp_path):
     assert (update["release_id"], update["tag_name"], update["target_commitish"]) == (
         5, "v1.2.0", HEAD)
     assert out["outputs"] == {"version": "1.2.0", "tag": "v1.2.0", "release_id": "5",
-                              "head": HEAD}
+                              "head": HEAD, "checkmk_exchange": "true"}
     assert called(out, "createRelease") == []
 
 
@@ -172,7 +173,7 @@ def test_a_whole_workflow_rerun_after_tagging_resumes_the_draft(tmp_path):
     assert out["failures"] == []
     assert called(out, "createTag") == []
     assert out["outputs"] == {"version": "1.2.0", "tag": "v1.2.0", "release_id": "5",
-                              "head": HEAD}
+                              "head": HEAD, "checkmk_exchange": "true"}
     # The record names another commit than the tag: resume, but say so.
     (warning,) = out["warnings"]
     assert HEAD in warning and "b" * 40 in warning
@@ -237,7 +238,7 @@ TREE_TEXT = (f"main at {MERGE} does not match the release built from {HEAD}; mer
 def test_create_compares_the_release_pr_merge_commit_with_the_recorded_head(tmp_path):
     out = run(tmp_path, releases=[draft()], record={"head": HEAD})
     assert out["failures"] == []
-    (lookup,) = called(out, "listPulls")
+    lookup = called(out, "listPulls")[0]
     # By branch: the commit association lists only open pull requests for a
     # commit off the default branch, so it cannot see a squash-merged one.
     assert lookup["head"] == "o:release/v1.2.0" and lookup["state"] == "closed"
@@ -280,7 +281,9 @@ def test_resume_never_compares_trees(tmp_path):
     out = run(tmp_path, tag=HEAD, releases=[draft()], record={"head": HEAD},
               trees={HEAD: "T", MERGE: "U"})
     assert out["failures"] == []
-    assert called(out, "listPulls") == []
+    # The one listing is the Exchange label's (D42); no tree is read.
+    assert len(called(out, "listPulls")) == 1
+    assert called(out, "getCommit") == []
 
 
 def test_the_frame_has_one_path():
@@ -292,3 +295,18 @@ def test_publish_may_read_the_release_pull_request():
     # workflow level grants nothing it does not name.
     assert piece("ri-publish-tag")["permissions"] == {
         "contents": "write", "pull-requests": "read"}
+
+
+def test_the_no_checkmk_exchange_label_turns_the_exchange_output_false(tmp_path):
+    out = run(tmp_path, releases=[draft()], record={"head": HEAD},
+              prs=[merged_pr(labels=["release", "no-checkmk-exchange"])])
+    assert out["failures"] == []
+    assert out["outputs"]["checkmk_exchange"] == "false"
+    assert any("no-checkmk-exchange" in n for n in out["notices"])
+
+
+def test_the_label_also_counts_on_a_resumed_run(tmp_path):
+    out = run(tmp_path, tag=HEAD, releases=[draft()], record={"head": HEAD},
+              prs=[merged_pr(labels=["no-checkmk-exchange"])])
+    assert out["failures"] == []
+    assert out["outputs"]["checkmk_exchange"] == "false"

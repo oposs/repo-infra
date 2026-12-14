@@ -95,8 +95,14 @@ jobs:
           api="repos/$GITHUB_REPOSITORY/releases"
           tag=$(gh api "$api/$RELEASE_ID" --jq .tag_name)
           version="${tag#v}"
-          mapfile -t found < <(gh api --paginate "$api/$RELEASE_ID/assets" \
-            --jq '.[] | select(.name | endswith(".tar.gz")) | "\(.id) \(.name)"' | sort -k2)
+          # Captured first: a gh failure inside a process substitution would
+          # escape set -e and read as a release without a tarball.
+          list=$(gh api --paginate "$api/$RELEASE_ID/assets" \
+            --jq '.[] | select(.name | endswith(".tar.gz")) | "\(.id) \(.name)"')
+          found=()
+          if [ -n "$list" ]; then
+            mapfile -t found < <(sort -k2 <<< "$list")
+          fi
           if [ "${#found[@]}" -eq 0 ]; then
             echo "the release $tag carries no .tar.gz; list *.tar.gz in release_assets and build it with ri-release-perl-mkpl-tarball" >&2
             exit 1

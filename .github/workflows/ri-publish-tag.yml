@@ -38,6 +38,9 @@ on:
       head:
         description: The commit the release was built from.
         value: ${{ jobs.publish.outputs.head }}
+      checkmk_exchange:
+        description: false when the release pull request carries the label no-checkmk-exchange, else true; a Checkmk plugin's Exchange job runs unless it is false (D42).
+        value: ${{ jobs.publish.outputs.checkmk_exchange }}
 
 permissions:
   contents: write
@@ -53,6 +56,7 @@ jobs:
       tag: ${{ steps.publish.outputs.tag }}
       release_id: ${{ steps.publish.outputs.release_id }}
       head: ${{ steps.publish.outputs.head }}
+      checkmk_exchange: ${{ steps.publish.outputs.checkmk_exchange }}
     steps:
       - uses: actions/checkout@v7
 
@@ -273,10 +277,24 @@ jobs:
                 + 'main will not find it. RELEASING.md recommends a merge commit.');
             }
 
+            // D42: the label on the release pull request keeps this version
+            // off the Checkmk Exchange; the caller's Exchange job reads it here.
+            const { data: releasePrs } = await github.rest.pulls.list({
+              owner, repo, state: 'closed', head: `${owner}:release/${tag}`, per_page: 100,
+            });
+            const exchange = releaseLib.checkmkExchangeWanted(releasePrs, {
+              fullName: `${owner}/${repo}`, tag,
+            });
+            if (!exchange) {
+              core.notice(`The release pull request of ${tag} carries the label `
+                + `${releaseLib.NO_CHECKMK_EXCHANGE}: no Checkmk Exchange upload.`);
+            }
+
             core.setOutput('version', version);
             core.setOutput('tag', tag);
             core.setOutput('release_id', String(decision.releaseId));
             core.setOutput('head', head);
+            core.setOutput('checkmk_exchange', String(exchange));
 
       # The job's own token moves the major tag (contents: write). A tag
       # ruleset on v* that blocks updates refuses it; repo-infra's own ruleset

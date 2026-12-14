@@ -240,12 +240,42 @@ function pullRequestRefusal(error, { branch }) {
 // A version abandoned and released again leaves two merged pull requests from
 // one branch; the one merged last put this version on main. The listing order
 // does not decide it.
-function releasePrMergeCommit(prs, { fullName, tag }) {
+function mergedReleasePr(prs, { fullName, tag }) {
   const found = prs
     .filter((pr) => isReleasePr(pr, fullName) && pr.head.ref === `release/${tag}`
       && pr.merged_at)
     .sort((a, b) => Date.parse(b.merged_at) - Date.parse(a.merged_at));
-  return found.length ? found[0].merge_commit_sha : null;
+  return found.length ? found[0] : null;
+}
+
+function releasePrMergeCommit(prs, opts) {
+  const pr = mergedReleasePr(prs, opts);
+  return pr ? pr.merge_commit_sha : null;
+}
+
+// D42: the label that keeps a release off the Checkmk Exchange. Create release
+// PR sets it when its checkmk_exchange box is cleared; anyone may add or remove
+// it before the merge. The caller's Exchange job runs unless ri-publish-tag
+// reports checkmk_exchange false.
+const NO_CHECKMK_EXCHANGE = 'no-checkmk-exchange';
+
+// Whether this version goes to the Checkmk Exchange: not when the release pull
+// request that put it on main carries NO_CHECKMK_EXCHANGE. With no such pull
+// request found, it goes: the label is the only way to say no.
+// The release pull request's line about the Checkmk Exchange: none for a
+// repository whose release-publish.yml does not call the Exchange piece.
+function checkmkExchangeLines({ calls, wanted }) {
+  if (!calls) return [];
+  return wanted
+    ? ['- merging uploads the MKP to the Checkmk Exchange; add the label '
+      + `\`${NO_CHECKMK_EXCHANGE}\` before the merge to skip that`]
+    : [`- carries the label \`${NO_CHECKMK_EXCHANGE}\`: merging uploads nothing to the `
+      + 'Checkmk Exchange; remove the label before the merge to upload'];
+}
+
+function checkmkExchangeWanted(prs, opts) {
+  const pr = mergedReleasePr(prs, opts);
+  return !(pr && (pr.labels || []).some((l) => l.name === NO_CHECKMK_EXCHANGE));
 }
 
 // With the up-to-date rule on, the merge commit's tree is the built head's
@@ -331,5 +361,6 @@ module.exports = {
   decodeText, releaseBuilt,
   CHANGED_AFTER_BUILD, releaseTag, staleMessage, releaseModeVerdict, finishVerdict,
   staleReleasePr, untaggedMessage, restoreFragments, releaseVersion, releasePrMergeCommit, treeVerdict, parkedRuns,
+  mergedReleasePr, checkmkExchangeWanted, checkmkExchangeLines, NO_CHECKMK_EXCHANGE,
   fetchParkedRuns, verdictOutputs, releaseTitle, pullRequestRefusal,
 };

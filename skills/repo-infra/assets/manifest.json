@@ -159,6 +159,10 @@
     "ri-publish-cpan": {
       "kind": "remote",
       "group": "publish"
+    },
+    "ri-publish-checkmk-exchange": {
+      "kind": "remote",
+      "group": "publish"
     }
   },
   "actions": {

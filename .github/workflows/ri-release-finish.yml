@@ -40,6 +40,11 @@ on:
         description: The dispatched main commit, from prepare.
         type: string
         required: true
+      checkmk_exchange:
+        description: A Checkmk plugin passes its checkmk_exchange box; false labels the release pull request no-checkmk-exchange, and the merge then uploads nothing to the Checkmk Exchange (D42).
+        type: boolean
+        required: false
+        default: true
 
 permissions:
   contents: write
@@ -88,6 +93,7 @@ jobs:
           DATE: ${{ inputs.date }}
           HEAD: ${{ inputs.head }}
           BASE: ${{ inputs.base }}
+          CHECKMK_EXCHANGE: ${{ inputs.checkmk_exchange }}
         with:
           script: |
             const fs = require('fs');
@@ -252,6 +258,11 @@ jobs:
                     + 'into this version.' },
             });
 
+            // D42: the checkmk_exchange box of a Checkmk plugin's release-pr.yml.
+            const publishFile = `${ws}/.github/workflows/release-publish.yml`;
+            const callsExchange = fs.existsSync(publishFile)
+              && fs.readFileSync(publishFile, 'utf8').includes('ri-publish-checkmk-exchange.yml');
+            const exchange = process.env.CHECKMK_EXCHANGE !== 'false';
             const body = [
               'Prepared by the **Create release PR** workflow.',
               '',
@@ -264,6 +275,7 @@ jobs:
                 : []),
               `- built ${assetNames.length} files into a draft release for \`${tag}\``,
               '- ran this repository\'s CI on the release branch before this pull request was opened',
+              ...releaseLib.checkmkExchangeLines({ calls: callsExchange, wanted: exchange }),
               '',
               'Review, then merge; nothing needs approving. Merging triggers **Publish',
               `release**, which tags the built commit \`${head.slice(0, 12)}\` as \`${tag}\``,
@@ -288,6 +300,14 @@ jobs:
               return;
             }
             core.notice(`Release pull request opened: ${pr.html_url}`);
+            if (!exchange) {
+              // Adding a label the repository lacks creates it.
+              await github.rest.issues.addLabels({
+                owner, repo, issue_number: pr.number, labels: [releaseLib.NO_CHECKMK_EXCHANGE],
+              });
+              core.notice(`Labelled ${releaseLib.NO_CHECKMK_EXCHANGE}: merging uploads nothing `
+                + 'to the Checkmk Exchange.');
+            }
 
             // 8. Opened first, so a release that went stale while it built is
             //    visible and says why. A push to main between this comparison
