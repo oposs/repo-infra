@@ -14,6 +14,12 @@ pull request adds its entry as a file in `CHANGES.d/new/`,
 `CHANGES.d/changed/` or `CHANGES.d/fixed/`. The release pull request moves
 the entries into this file.
 
+## 2.22.0 - 2026-12-14
+
+### New
+
+- The `dependabot` key of `.github/repo-infra.json` can now name an ecosystem that no CI piece builds, for example `{"pub": ["/"], "bundler": ["/"]}` for a project whose CI runs in `ci-local.yml`. `check` no longer reports "no caller calls …" for it, and `.github/dependabot.yml` gets an entry at the listed directories (dependabot v5). A name Dependabot does not know, such as `flutter`, is still reported. (#152)
+
 ## 2.21.0 - 2026-12-10
 
 ### New
