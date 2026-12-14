@@ -643,6 +643,10 @@ Called as `oposs/repo-infra/.github/workflows/ri-release-rust-binaries.yml@v2`.
 | `extra_paths` | string | no | `''` | Space-separated paths of files or folders, relative to the repository root, that every archive carries under <bin>/ at the same relative path, for example examples or docs/config.toml; empty adds none. A path that does not exist fails the run. |
 | `targets` | string | no | `x86_64-unknown-linux-musl aarch64-unknown-linux-musl x86_64-unknown-illumos x86_64-apple-darwin aarch64-apple-darwin x86_64-pc-windows-msvc aarch64-pc-windows-msvc` | Space-separated target triples to build (D34); all seven unless set. A name the piece does not build fails the run. |
 
+| Secret | Required | Description |
+|---|---|---|
+| `BUILD_ENV` | no | Variables for the build only, one NAME=value per line, for a program that reads them at compile time with option_env!; empty or absent passes none. Each value is masked in the log. cross builds the Linux and illumos targets in a container, so list each name under [build.env] passthrough in Cross.toml. |
+
 **Permissions it needs:** contents: read
 
 ```yaml

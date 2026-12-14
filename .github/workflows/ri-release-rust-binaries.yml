@@ -13,6 +13,26 @@
 #       ref: ${{ inputs.ref }}
 #       bin: mytool
 #       extra_paths: examples
+#
+# A program that bakes values into the binary at compile time, with
+# option_env!("BOX_CLIENT_ID") for example, passes them in the optional
+# secret BUILD_ENV, one NAME=value per line:
+#
+#     secrets:
+#       BUILD_ENV: |
+#         BOX_CLIENT_ID=${{ secrets.BOX_CLIENT_ID }}
+#         BOX_CLIENT_SECRET=${{ secrets.BOX_CLIENT_SECRET }}
+#
+# Only the Build step sees them, on every target. Each value is masked in the
+# log before the build starts. A name the piece needs for itself (PATH,
+# LD_PRELOAD, RUSTFLAGS, RUSTC_WRAPPER, CARGO_HOME, BIN, TARGET, and every
+# name starting with GITHUB_, RUNNER_, ACTIONS_, DYLD_, CARGO_BUILD_,
+# CARGO_TARGET_ or CROSS_) fails the run; lib/buildenv.js has the full list.
+# cross builds the Linux and illumos targets in a container that gets only
+# the variables Cross.toml lets through, so list every name there too:
+#
+#     [build.env]
+#     passthrough = ["BOX_CLIENT_ID", "BOX_CLIENT_SECRET"]
 
 name: Build the Rust release archives
 
@@ -51,6 +71,10 @@ on:
         type: string
         required: false
         default: x86_64-unknown-linux-musl aarch64-unknown-linux-musl x86_64-unknown-illumos x86_64-apple-darwin aarch64-apple-darwin x86_64-pc-windows-msvc aarch64-pc-windows-msvc
+    secrets:
+      BUILD_ENV:
+        description: Variables for the build only, one NAME=value per line, for a program that reads them at compile time with option_env!; empty or absent passes none. Each value is masked in the log. cross builds the Linux and illumos targets in a container, so list each name under [build.env] passthrough in Cross.toml.
+        required: false
 
 permissions:
   contents: read
@@ -229,6 +253,24 @@ jobs:
         if: ${{ matrix.cross }}
         run: cargo install cross --version 0.2.5 --locked
 
+      # lib/buildenv.js checks the lines of BUILD_ENV, masks every value and
+      # writes the pairs to a file in the runner's temporary folder, which the
+      # Build step reads and deletes, so no other step sees them. A bad line
+      # fails here, named by its number, never by its value.
+      - name: Check the build environment
+        uses: actions/github-script@v9
+        env:
+          BUILD_ENV: ${{ secrets.BUILD_ENV }}
+          BUILD_ENV_FILE: ${{ runner.temp }}/repo-infra-build-env
+        with:
+          script: |
+            const { prepareBuildEnv } = require(`${process.env.GITHUB_WORKSPACE}/.repo-infra/.github/workflows/lib/buildenv.js`);
+            try {
+              for (const line of prepareBuildEnv(process.env, (value) => core.setSecret(value))) core.info(line);
+            } catch (error) {
+              core.setFailed(error.message);
+            }
+
       # `--bin` builds the one binary. A crate with a second [[bin]] released
       # green without it: missing from every archive, package and formula,
       # with no warning. Binaries of other workspace members, an xtask for
@@ -256,8 +298,17 @@ jobs:
           TARGET: ${{ matrix.target }}
           CROSS: ${{ matrix.cross }}
           STATIC: ${{ matrix.static }}
+          BUILD_ENV_FILE: ${{ runner.temp }}/repo-infra-build-env
         run: |
           set -euo pipefail
+          # The pairs of BUILD_ENV, checked by the step before; without the
+          # secret there is no file and the build is the same as before.
+          if [ -n "${BUILD_ENV_FILE:-}" ] && [ -f "$BUILD_ENV_FILE" ]; then
+            while IFS= read -r -d '' pair; do
+              export "$pair"
+            done < "$BUILD_ENV_FILE"
+            rm -f "$BUILD_ENV_FILE"
+          fi
           if [ "$STATIC" = true ]; then
             export RUSTFLAGS="-C target-feature=+crt-static"
           fi
