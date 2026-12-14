@@ -20,6 +20,7 @@ from . import callers, fragments
 from .markers import parse_markers
 from .pieces import (
     ASSETS,
+    DEPENDABOT_ECOSYSTEMS,
     DIRECTORY,
     ECOSYSTEMS,
     load_pieces,
@@ -316,31 +317,27 @@ def read_config(repo_root):
     return config if isinstance(config, dict) else {}
 
 
-def dependabot_problems(value, called, below=None):
+def dependabot_problems(value, called):
     """What is wrong with the "dependabot" key of repo-infra.json (#117): an
-    object of Dependabot ecosystems, each with the directories besides / its
-    entry covers. An ecosystem needs an entry to add them to, so one of the
-    callers' CI pieces must build it."""
+    object of Dependabot ecosystems, each with the directories its entry
+    covers besides the ones the callers' CI pieces build it in. An ecosystem
+    no piece builds, because the repository's CI for it is project-owned,
+    gets an entry at the listed directories only, / among them (#152)."""
     where = f'"dependabot" in {CONFIG}'
     if not isinstance(value, dict):
         return [f"{where} must be an object that maps an ecosystem to a list of "
                 "directories"]
-    built = {ECOSYSTEMS[name] for name in called if name in ECOSYSTEMS} | set(below or {})
+    top = {ECOSYSTEMS[name] for name in called if name in ECOSYSTEMS}
     problems = []
     for ecosystem, directories in value.items():
         key = f'"dependabot.{ecosystem}" in {CONFIG}'
-        builders = sorted(name for name, e in ECOSYSTEMS.items() if e == ecosystem)
         if ecosystem == "github-actions":
             problems.append(f"{key}: the github-actions entry is the piece's own text "
                             "and stays at directory /")
             continue
-        if not builders:
-            problems.append(f"{key}: {ecosystem} is no ecosystem the pieces write an entry "
-                            f"for; the keys are {', '.join(sorted(set(ECOSYSTEMS.values())))}")
-            continue
-        if ecosystem not in built:
-            problems.append(f"{key}: no caller calls {' or '.join(builders)}, so "
-                            f"there is no {ecosystem} entry to add directories to")
+        if ecosystem not in DEPENDABOT_ECOSYSTEMS:
+            problems.append(f"{key}: {ecosystem} is no package-ecosystem of Dependabot; "
+                            f"the keys are {', '.join(DEPENDABOT_ECOSYSTEMS)}")
             continue
         if not isinstance(directories, list) or not all(
                 isinstance(d, str) for d in directories):
@@ -350,11 +347,11 @@ def dependabot_problems(value, called, below=None):
             problems.append(f"{key} is empty; list a directory or remove the key")
         seen = set()
         for directory in directories:
-            if directory == "/":
+            if directory == "/" and ecosystem in top:
                 problems.append(f'{key}: "/" is in the entry when a caller builds '
                                 f"{ecosystem} at the top; list only the other directories")
-            elif not DIRECTORY.fullmatch(directory) or {".", ".."} & set(
-                    directory.split("/")):
+            elif directory != "/" and (not DIRECTORY.fullmatch(directory)
+                                       or {".", ".."} & set(directory.split("/"))):
                 problems.append(f'{key}: "{directory}" must start with /, end without /, '
                                 "hold no . or .. and use only letters, digits and . _ - *")
             elif directory in seen:
@@ -363,11 +360,11 @@ def dependabot_problems(value, called, below=None):
     return problems
 
 
-def dependabot_directories(config, called, below=None):
+def dependabot_directories(config, called):
     """The directories per ecosystem `render` adds to the dependabot entries:
     the "dependabot" key of `config`, or none while check reports it."""
     value = (config or {}).get("dependabot")
-    if value is None or dependabot_problems(value, called, below):
+    if value is None or dependabot_problems(value, called):
         return {}
     return value
 
@@ -378,7 +375,7 @@ def rendered(pieces, docs, config=None):
     ecosystems of the pieces the callers call, each with the directories the
     config lists for it (#117)."""
     called, below = called_pieces(docs, pieces), ecosystems_below(docs, pieces)
-    directories = dependabot_directories(config, called, below)
+    directories = dependabot_directories(config, called)
     return {name: render(piece, called, directories, below)
             for name, piece in pieces.items()}
 
@@ -713,8 +710,7 @@ def config_items(repo_root, docs, called=None, note=None):
     if "dependabot" in config:
         if called is None:
             called = called_pieces(docs, load_pieces())
-        problems = dependabot_problems(config["dependabot"], called,
-                                       ecosystems_below(docs, load_pieces()))
+        problems = dependabot_problems(config["dependabot"], called)
         if problems:
             items.append(Item("config", "dependabot", "problem", "; ".join(problems)))
     return items
