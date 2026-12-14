@@ -843,7 +843,7 @@ publish:
 
 ## Release flow: called from changelog.yml, ci.yml and release-pr.yml
 
-### dependabot v4
+### dependabot v5
 
 Installed at `.github/dependabot.yml`.
 
@@ -853,7 +853,7 @@ Installed at `.github/dependabot.yml`.
 
 **The repository supplies:** The no-changelog label.
 
-**Produces:** Below the github-actions entry, check and apply expect one weekly entry for each ecosystem the callers' CI pieces build: cargo for ri-ci-rust and ri-ci-rust-musl, npm for ri-ci-node-pnpm, bun for ri-ci-node-bun, pip for ri-ci-python, gomod for ri-ci-go. The other CI pieces add none, and neither does a call that passes `repository`. The entry reads directory /. When the "dependabot" key of .github/repo-infra.json lists directories for its ecosystem, as in {"cargo": ["/tools/gen"]}, it reads directories instead: / first, then the listed ones in their order.
+**Produces:** Below the github-actions entry, check and apply expect one weekly entry for each ecosystem the callers' CI pieces build: cargo for ri-ci-rust and ri-ci-rust-musl, npm for ri-ci-node-pnpm, bun for ri-ci-node-bun, pip for ri-ci-python, gomod for ri-ci-go. The other CI pieces add none, and neither does a call that passes `repository`. The entry reads directory /. When the "dependabot" key of .github/repo-infra.json lists directories for its ecosystem, as in {"cargo": ["/tools/gen"]}, it reads directories instead: / first, then the listed ones in their order. The key may also name an ecosystem no CI piece builds, as in {"pub": ["/"]}; its entry covers the listed directories only.
 
 ### ri-changelog
 

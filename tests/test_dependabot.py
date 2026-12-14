@@ -73,8 +73,8 @@ def state(root):
     return found[0]
 
 
-def test_the_asset_is_v4():
-    assert load_pieces()["dependabot"].version == 4
+def test_the_asset_is_v5():
+    assert load_pieces()["dependabot"].version == 5
 
 
 @pytest.mark.parametrize("called, ecosystems", [
@@ -119,7 +119,7 @@ def test_every_ecosystem_is_named_in_the_header():
 def test_the_rendered_file_is_current(tmp_path):
     root = repo(tmp_path, "ri-ci-rust")
     (root / TARGET).write_text(BASE + entry("cargo"), encoding="utf-8")
-    assert state(root) == ("current", "v4")
+    assert state(root) == ("current", "v5")
 
 
 OTHER = (f"{TARGET} lists other ecosystems or directories than the callers' CI pieces "
@@ -138,7 +138,7 @@ def test_a_v3_file_with_an_ecosystem_no_caller_builds_is_outdated(tmp_path):
 
 def test_v2_reads_outdated(tmp_path):
     root = repo(tmp_path, "ri-ci-rust", dependabot=V2)
-    assert state(root) == ("outdated", "v2 installed, v4 available; apply replaces it")
+    assert state(root) == ("outdated", "v2 installed, v5 available; apply replaces it")
 
 
 def test_v2_with_a_hand_added_entry_reads_outdated(tmp_path):
@@ -168,7 +168,7 @@ def test_a_frozen_v3_file_reads_current_or_outdated(tmp_path):
     root = repo(tmp_path, "ri-ci-rust", "ri-ci-node-pnpm",
                 dependabot=FROZEN.read_text(encoding="utf-8"))
     if load_pieces()["dependabot"].version == 3:
-        assert state(root) == ("current", "v4")
+        assert state(root) == ("current", "v3")
     else:
         assert state(root)[0] == "outdated"
         assert state(root)[1].startswith("v3 installed")
@@ -180,7 +180,7 @@ def test_install_writes_the_rendered_text(tmp_path):
     piece = check.rendered(load_pieces(), docs)["dependabot"]
     history = load_published()["dependabot"]
     plan = apply.plan_piece(root, piece, check.piece_state(root, piece, history), history)
-    assert plan.write == [TARGET] and plan.since == 4
+    assert plan.write == [TARGET] and plan.since == 5
     apply.install_piece(root, piece, check.piece_state(root, piece, history), history)
     assert (root / TARGET).read_text(encoding="utf-8") == BASE + entry("gomod")
 
@@ -209,7 +209,7 @@ def test_apply_installs_the_entries_for_the_callers(tmp_path, monkeypatch):
     assert cli.main(["apply", "--root", str(root), "--repo", "o/r"]) == 0
     assert (root / TARGET).read_text(encoding="utf-8") == BASE + entry("cargo")
     assert git(root, "log", "-1", "--format=%s") == (
-        "Install dependabot v4 from the repo-infra standard\n")
+        "Install dependabot v5 from the repo-infra standard\n")
 
 
 def test_repo_infra_lists_pip():
@@ -251,7 +251,7 @@ def test_an_ecosystem_without_a_list_keeps_the_v3_entry(tmp_path):
 
 def test_a_configured_file_is_current(tmp_path):
     root = repo(tmp_path, "ri-ci-rust", dependabot=BASE + SHADCN_CARGO, config=SHADCN)
-    assert state(root) == ("current", "v4")
+    assert state(root) == ("current", "v5")
 
 
 def test_a_listed_entry_without_the_key_is_outdated(tmp_path):
@@ -314,23 +314,62 @@ WHERE = '"dependabot.cargo" in .github/repo-infra.json'
     ({"github-actions": ["/a"]},
      '"dependabot.github-actions" in .github/repo-infra.json: the github-actions entry '
      "is the piece's own text and stays at directory /"),
-    ({"maven": ["/a"]},
-     '"dependabot.maven" in .github/repo-infra.json: maven is no ecosystem the pieces '
-     "write an entry for; the keys are bun, cargo, gomod, npm, pip"),
-    ({"npm": ["/web"]},
-     '"dependabot.npm" in .github/repo-infra.json: no caller calls ri-ci-node-pnpm, so '
-     "there is no npm entry to add directories to"),
+    ({"flutter": ["/"]},
+     '"dependabot.flutter" in .github/repo-infra.json: flutter is no package-ecosystem '
+     "of Dependabot; the keys are " + ", ".join(pieces.DEPENDABOT_ECOSYSTEMS)),
 ])
 def test_a_wrong_key_is_a_problem(tmp_path, value, problem):
     root = repo(tmp_path, "ri-ci-rust", config={"dependabot": value})
     assert dependabot_config(root) == [problem]
 
 
-def test_an_ecosystem_names_every_piece_that_builds_it(tmp_path):
-    root = repo(tmp_path, "ri-ci-python", config={"dependabot": {"cargo": ["/a"]}})
-    assert dependabot_config(root) == [
-        f"{WHERE}: no caller calls ri-ci-rust or ri-ci-rust-musl, so "
-        "there is no cargo entry to add directories to"]
+# #152: an ecosystem no CI piece builds, because the repository runs its CI
+# in ci-local.yml, gets an entry at the listed directories only.
+FLUTTER = {"dependabot": {"pub": ["/"], "bundler": ["/"]}}
+
+
+def test_an_ecosystem_no_piece_builds_is_known(tmp_path):
+    assert dependabot_config(repo(tmp_path, config=FLUTTER)) == []
+
+
+def test_an_ecosystem_no_piece_builds_gets_the_listed_directories(tmp_path):
+    root = repo(tmp_path, "ri-ci-rust", config=FLUTTER)
+    assert rendered(root) == BASE + entry("bundler") + entry("cargo") + entry("pub")
+
+
+def test_an_ecosystem_no_piece_builds_keeps_the_listed_order(tmp_path):
+    root = repo(tmp_path, "ri-ci-python",
+                config={"dependabot": {"cargo": ["/engine", "/"]}})
+    assert rendered(root) == BASE + pieces.dependabot_entry("cargo", ["/engine", "/"]) + entry(
+        "pip")
+
+
+def test_an_ecosystem_no_piece_builds_reads_current(tmp_path):
+    root = repo(tmp_path, config=FLUTTER,
+                dependabot=BASE + entry("bundler") + entry("pub"))
+    assert state(root) == ("current", "v5")
+
+
+def test_an_ecosystem_no_piece_builds_without_the_key_is_outdated(tmp_path):
+    root = repo(tmp_path, dependabot=BASE + entry("bundler") + entry("pub"))
+    assert state(root) == ("outdated", OTHER)
+
+
+@pytest.mark.parametrize("ecosystem", pieces.DEPENDABOT_ECOSYSTEMS)
+def test_published_base_strips_every_ecosystem(ecosystem):
+    data = (BASE + pieces.dependabot_entry(ecosystem, ["/", "/a"])
+            + entry(ecosystem)).encode("utf-8")
+    assert pieces.published_base("dependabot", data) == BASE.encode("utf-8")
+
+
+def test_published_base_keeps_the_github_actions_entry():
+    assert pieces.published_base("dependabot", BASE.encode("utf-8")) == BASE.encode("utf-8")
+
+
+def test_slash_is_listed_for_an_ecosystem_built_only_below_the_top(tmp_path):
+    root = player(tmp_path, config={"dependabot": {"npm": ["/"]}})
+    assert dependabot_config(root) == []
+    assert rendered(root) == BASE + pieces.dependabot_entry("npm", ["/player", "/"])
 
 
 @pytest.mark.parametrize("directory", [
@@ -387,4 +426,4 @@ def test_the_key_adds_to_an_ecosystem_built_only_below_the_top(tmp_path):
 
 def test_an_entry_at_a_directory_reads_current(tmp_path):
     root = player(tmp_path, dependabot=BASE + single("npm", "/player"))
-    assert state(root) == ("current", "v4")
+    assert state(root) == ("current", "v5")

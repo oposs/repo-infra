@@ -101,9 +101,13 @@ as rule ids.
   for a Cargo, npm, bun, pip or Go project that is not part of the one at the
   top, for example `{"cargo": ["/tools/gen"]}` (#117). The ecosystem's entry
   then reads `directories:`, with `/` first when a caller builds the ecosystem
-  at the top. `check` refuses a path that does not
-  start with `/`, ends in `/`, holds `.` or `..`, or is listed twice, and an
-  ecosystem no caller's CI piece builds.
+  at the top. The key may also name an ecosystem no CI piece builds, because
+  the repository's CI for it is project-owned, for example `{"pub": ["/"],
+  "bundler": ["/"]}` for a Flutter app released with fastlane (#152); that
+  entry covers the listed directories only. `check` refuses a name that is
+  not a Dependabot `package-ecosystem`, `github-actions`, `/` for an
+  ecosystem a caller builds at the top, and a path that does not start with
+  `/`, ends in `/`, holds `.` or `..`, or is listed twice.
 - `exceptions`: one reason per rule id of `references/project-shape.md`, for a
   rule that does not apply to this repository (D32). `check` reports a value
   that is not an object of non-empty strings; only the shape review reads the
@@ -560,6 +564,9 @@ ecosystem (#117). A call that passes a `directory` below the top, such as
 `ri-ci-node-pnpm` with `directory: player`, puts that directory in its
 ecosystem's entry, and `/` stays out of the entry unless another call builds
 the ecosystem at the top (#151).
+From v5 on, the key may name an ecosystem no CI piece builds, and its entry
+holds only the listed directories (#152). The names are
+`DEPENDABOT_ECOSYSTEMS` in `pieces.py`, taken from Dependabot's schema.
 `generations.json` records the asset, which is the file for a repository that
 calls none of them; `check` strips the appended entries before it looks for the
 version, and the bytes are current only when they equal the file rendered for

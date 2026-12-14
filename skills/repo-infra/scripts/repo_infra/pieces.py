@@ -238,6 +238,18 @@ DEPENDABOT = "dependabot"
 ECOSYSTEMS = {"ri-ci-go": "gomod", "ri-ci-node-bun": "bun", "ri-ci-node-pnpm": "npm",
               "ri-ci-python": "pip", "ri-ci-rust": "cargo", "ri-ci-rust-musl": "cargo"}
 
+# Every package-ecosystem Dependabot knows but github-actions, whose entry is
+# the asset's own: the enum "package-ecosystem-values" of
+# https://json.schemastore.org/dependabot-2.0.json on 2026-12-14. The
+# "dependabot" key of repo-infra.json may name any of them, also one no CI
+# piece builds, for a repository whose CI is project-owned (#152).
+DEPENDABOT_ECOSYSTEMS = (
+    "apm", "bazel", "bun", "bundler", "cargo", "composer", "conda", "deno",
+    "devcontainers", "docker", "docker-compose", "dotnet-sdk", "elm", "gitsubmodule",
+    "gomod", "gradle", "helm", "julia", "maven", "mix", "nix", "npm", "nuget",
+    "opentofu", "pip", "pre-commit", "pub", "rust-toolchain", "sbt", "swift",
+    "terraform", "uv", "vcpkg")
+
 
 # The shape of a directory the "dependabot" key of repo-infra.json may list
 # (#117): below the top and without a trailing slash, in characters YAML reads
@@ -268,29 +280,30 @@ def render(piece, called, directories=None, below=None):
     """`piece` as a repository holds it whose callers call the pieces named
     in `called` at the top, and the ecosystems in `below` ({ecosystem:
     [directory]}) in directories below it (#151), and whose repo-infra.json
-    lists `directories` per ecosystem. Only dependabot differs from its
-    asset."""
+    lists `directories` per ecosystem. An ecosystem no piece builds has an
+    entry at the listed directories only (#152). Only dependabot differs
+    from its asset."""
     if piece.name != DEPENDABOT:
         return piece
     directories, below = directories or {}, below or {}
     top = {ECOSYSTEMS[name] for name in called if name in ECOSYSTEMS}
     text = piece.files[piece.target]
-    for ecosystem in sorted(top | set(below)):
+    for ecosystem in sorted(top | set(below) | set(directories)):
         where = (["/"] if ecosystem in top else []) + list(below.get(ecosystem, ()))
         where += [d for d in directories.get(ecosystem, ()) if d not in where]
         text += dependabot_entry(ecosystem, where)
     return replace(piece, files={piece.target: text})
 
 
-# The entry at any directory or directories, for any ecosystem: every form
-# `render` can write.
+# The entry at any directory or directories, for any ecosystem but the
+# asset's own github-actions: every form `render` can write.
 _WHERE = rb"(?:/|%s)" % DIRECTORY.pattern.encode()
 _LISTED_ENTRY = re.compile(
     rb"  - package-ecosystem: (?:%s)\n"
     rb"    (?:directory: %s\n|directories:\n(?:      - %s\n)+)"
     rb"    schedule:\n      interval: weekly\n"
     rb"    labels:\n      - dependencies\n      - no-changelog\n\Z"
-    % (b"|".join(re.escape(e.encode()) for e in sorted(set(ECOSYSTEMS.values()))),
+    % (b"|".join(re.escape(e.encode()) for e in DEPENDABOT_ECOSYSTEMS),
        _WHERE, _WHERE))
 
 
