@@ -372,3 +372,126 @@ def test_the_windows_zip_carries_the_extra_paths_too(tmp_path):
         files = sorted(n.replace("\\", "/") for n in zipped.namelist() if not n.endswith(("/", "\\")))
     assert files == ["tool/LICENSE", "tool/README.md", "tool/docs/guide.md",
                      "tool/examples/config.toml", "tool/examples/deep/hook.sh", "tool/tool.exe"]
+
+
+# --- BUILD_ENV ----------------------------------------------------------------
+
+CHECK_ENV = "Check the build environment"
+ENV_LIBRARY = ("require(`${process.env.GITHUB_WORKSPACE}/.repo-infra/.github/workflows/lib/"
+               "buildenv.js`)")
+ENV_FILE = "${{ runner.temp }}/repo-infra-build-env"
+
+
+def test_build_env_is_an_optional_secret():
+    secrets = doc()[True]["workflow_call"]["secrets"]
+    assert list(secrets) == ["BUILD_ENV"]
+    assert secrets["BUILD_ENV"]["required"] is False
+    assert "passthrough" in secrets["BUILD_ENV"]["description"]
+
+
+def test_only_the_check_step_reads_the_secret_and_only_build_reads_its_file():
+    steps = doc()["jobs"]["binaries"]["steps"]
+    readers = [s.get("name") for s in steps if "secrets." in yaml.safe_dump(s)]
+    assert readers == [CHECK_ENV]
+    file_users = [s.get("name") for s in steps if "repo-infra-build-env" in yaml.safe_dump(s)]
+    assert file_users == [CHECK_ENV, "Build"]
+    names = [s.get("name") for s in steps]
+    assert names.index(STAGE) < names.index(CHECK_ENV) < names.index(GUARD)
+    assert "if" not in step("binaries", CHECK_ENV)
+
+
+def test_the_check_step_masks_through_the_library():
+    checked = step("binaries", CHECK_ENV)
+    assert checked["uses"] == "actions/github-script@v9"
+    assert checked["env"] == {"BUILD_ENV": "${{ secrets.BUILD_ENV }}", "BUILD_ENV_FILE": ENV_FILE}
+    script = checked["with"]["script"]
+    assert ENV_LIBRARY in script and "core.setSecret(value)" in script
+    assert "core.setFailed(error.message)" in script and "${{" not in script
+    assert step("binaries", "Build")["env"]["BUILD_ENV_FILE"] == ENV_FILE
+
+
+def test_the_header_tells_cross_users_to_pass_the_names_through():
+    text = PIECE.read_text(encoding="utf-8")
+    assert "#       BUILD_ENV: |" in text
+    assert "#         BOX_CLIENT_ID=${{ secrets.BOX_CLIENT_ID }}" in text
+    assert '#     passthrough = ["BOX_CLIENT_ID", "BOX_CLIENT_SECRET"]' in text
+
+
+def prepare_env(tmp_path, text):
+    """Runs the library as the check step does; its file is tmp_path/build-env."""
+    target = tmp_path / "build-env"
+    done = subprocess.run(
+        [NODE, "-e", "const { prepareBuildEnv } = require(process.argv[1]);"
+         "for (const line of prepareBuildEnv(process.env, (v) => console.log('::add-mask::' + v)))"
+         " console.log(line);",
+         str(ROOT / ".github/workflows/lib/buildenv.js")],
+        env={"PATH": "/usr/bin:/bin", "BUILD_ENV": text, "BUILD_ENV_FILE": str(target)},
+        capture_output=True, text=True)
+    return target, done
+
+
+@pytest.mark.skipif(NODE is None, reason="no node on PATH")
+@pytest.mark.parametrize("leg", legs(), ids=lambda leg: leg["target"])
+def test_the_build_sees_the_build_env_and_deletes_its_file(tmp_path, leg):
+    target, done = prepare_env(tmp_path, "BOX_CLIENT_ID=id 1\nBOX_CLIENT_SECRET=s=e'c\"r$t\n")
+    assert done.returncode == 0, done.stdout + done.stderr
+    assert done.stdout.splitlines() == ["::add-mask::id 1", "::add-mask::s=e'c\"r$t",
+                                        "BOX_CLIENT_ID: passed to the build",
+                                        "BOX_CLIENT_SECRET: passed to the build"]
+    stubs = tmp_path / "bin"
+    stubs.mkdir()
+    for name in ("cargo", "cross"):
+        (stubs / name).write_text('#!/bin/sh\nprintf "%s|%s|%s\\n" "$BOX_CLIENT_ID" '
+                                  '"$BOX_CLIENT_SECRET" "${RUSTFLAGS-unset}"\n')
+        (stubs / name).chmod(0o755)
+    env = {"PATH": f"{stubs}:/usr/bin:/bin", "BIN": "tool", "TARGET": leg["target"],
+           "CROSS": "true" if leg.get("cross") else "",
+           "STATIC": "true" if leg.get("static") else "", "BUILD_ENV_FILE": str(target)}
+    built = subprocess.run(["bash", "-c", step("binaries", "Build")["run"]], env=env,
+                           capture_output=True, text=True)
+    assert built.returncode == 0, built.stderr
+    flags = "-C target-feature=+crt-static" if leg.get("static") else "unset"
+    assert built.stdout == f"id 1|s=e'c\"r$t|{flags}\n"
+    assert not target.exists()
+
+
+@pytest.mark.skipif(NODE is None, reason="no node on PATH")
+def test_an_empty_build_env_leaves_the_build_as_it_was(tmp_path):
+    target, done = prepare_env(tmp_path, "")
+    assert done.returncode == 0, done.stdout + done.stderr
+    assert not target.exists()
+    stubs = tmp_path / "bin"
+    stubs.mkdir()
+    _stub(stubs, "cargo")
+    env = {"PATH": f"{stubs}:/usr/bin:/bin", "BIN": "tool", "TARGET": "x86_64-apple-darwin",
+           "CROSS": "", "STATIC": "", "BUILD_ENV_FILE": str(target)}
+    built = subprocess.run(["bash", "-c", step("binaries", "Build")["run"]], env=env,
+                           capture_output=True, text=True)
+    assert built.returncode == 0, built.stderr
+    assert built.stdout.strip() == (
+        "cargo build --release --bin tool --target x86_64-apple-darwin RUSTFLAGS=unset")
+
+
+@pytest.mark.skipif(NODE is None, reason="no node on PATH")
+def test_a_refused_line_fails_without_showing_its_value(tmp_path):
+    target, done = prepare_env(tmp_path, "RUSTFLAGS=-C linker=evil-0815\n")
+    assert done.returncode != 0
+    assert "BUILD_ENV line 1 sets RUSTFLAGS" in done.stderr
+    assert "evil-0815" not in done.stderr
+    assert done.stdout.splitlines() == ["::add-mask::-C linker=evil-0815"]
+    assert not target.exists()
+
+
+@pytest.mark.parametrize("passed", [{}, {"BUILD_ENV": "${{ secrets.BUILD_ENV }}"}],
+                         ids=["without", "with"])
+def test_check_accepts_a_caller_passing_build_env_by_name_or_not(passed):
+    from repo_infra import callers, workflow
+    from repo_infra.pieces import load_pieces
+    piece = load_pieces()["ri-release-rust-binaries"]
+    target = workflow.load(piece.files[piece.target])
+    job = {"uses": "oposs/repo-infra/.github/workflows/ri-release-rust-binaries.yml@v2",
+           "with": {"version": "1", "ref": "r", "bin": "tool"}}
+    if passed:
+        job["secrets"] = passed
+    assert callers.call_problems("binaries", job, "ri-release-rust-binaries.yml", target,
+                                 remote=True) == []
