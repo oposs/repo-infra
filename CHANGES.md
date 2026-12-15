@@ -14,6 +14,12 @@ pull request adds its entry as a file in `CHANGES.d/new/`,
 `CHANGES.d/changed/` or `CHANGES.d/fixed/`. The release pull request moves
 the entries into this file.
 
+## 2.23.0 - 2026-12-15
+
+### New
+
+- `ri-release-rust-binaries` takes the optional secret `BUILD_ENV`, one `NAME=value` per line, for a program that reads values such as OAuth client credentials at compile time with `option_env!`. The Build step of every target gets these variables and the log shows each value masked; a cross target also needs the names under `[build.env] passthrough` in `Cross.toml`. A line that is not `NAME=value`, or a name such as `PATH`, `RUSTFLAGS` or `GITHUB_TOKEN`, fails the run with "BUILD_ENV line N …", without the value.
+
 ## 2.22.0 - 2026-12-14
 
 ### New
