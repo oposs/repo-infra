@@ -57,15 +57,43 @@ def test_ci_passed_needs_the_verdict_and_reads_nothing_else():
     job = ci_passed_job()
     assert job["if"] == "always()"
     assert job["needs"] == ["release-verdict"]
-    assert job["permissions"] == {"contents": "read"}
+    # release-pr.yml grants its job `test` checks: write; a scope it does not
+    # grant would make GitHub refuse the release run of every repository.
+    assert job["permissions"] == {"contents": "read", "checks": "read"}
 
 
-def _judge(tmp_path, **env):
+def _check_run(name, conclusion="success", run=42, status="completed"):
+    return {"name": name, "status": status, "conclusion": conclusion,
+            "details_url": f"https://github.com/o/r/actions/runs/{run}/job/1"}
+
+
+OWN = _check_run("ci-passed", None, status="in_progress")
+
+
+def _judge(tmp_path, checks=(OWN,), gh_fails=0, **env):
+    """Run ci-passed's step. `gh` is a fake that fails `gh_fails` times, then
+    applies the step's own --jq filter to `checks`."""
+    if shutil.which("jq") is None:
+        pytest.skip("jq is not installed")
     step = ci_passed_job()["steps"][0]
     script = tmp_path / "judge.sh"
     script.write_text(step["run"], encoding="utf-8")
-    full = {"PATH": os.environ["PATH"], "VERDICT": "success", "MODE": "ordinary", "OK": "true",
-            "MESSAGE": "", "FAILED": "false", **env}
+    fake = tmp_path / "bin"
+    fake.mkdir()
+    (tmp_path / "checks.json").write_text(json.dumps({"check_runs": list(checks)}),
+                                          encoding="utf-8")
+    (fake / "gh").write_text(f"""#!/bin/bash
+echo "$*" >> {tmp_path}/gh.log
+[ "$(wc -l < {tmp_path}/gh.log)" -gt {gh_fails} ] || {{ echo "HTTP 502" >&2; exit 1; }}
+while [ "$1" != --jq ]; do shift; done
+jq -r "$2" {tmp_path}/checks.json
+""", encoding="utf-8")
+    (fake / "sleep").write_text("#!/bin/bash\n", encoding="utf-8")
+    for tool in fake.iterdir():
+        tool.chmod(0o755)
+    full = {"PATH": f"{fake}:{os.environ['PATH']}", "VERDICT": "success", "MODE": "ordinary",
+            "OK": "true", "MESSAGE": "", "FAILED": "false", "NEEDS": "{}", "HEAD_SHA": "h",
+            "GITHUB_REPOSITORY": "o/r", "GITHUB_RUN_ID": "42", **env}
     return subprocess.run(["bash", "-e", str(script)], env=full, capture_output=True, text=True)
 
 
@@ -97,6 +125,54 @@ def test_ci_passed_step_table(tmp_path, env, passes):
         assert f"::error::{STALE}" in proc.stdout
     if env.get("MODE", "ordinary") not in ("ordinary", "release"):
         assert "::error::release-verdict gave an unknown mode" in proc.stdout
+
+
+NO_RUNNER = _check_run("local / test (macos-latest)", "cancelled")
+
+
+def test_a_job_that_never_got_a_runner_fails_ci_passed(tmp_path):
+    # #200: needs.*.result held neither failure nor cancelled for it.
+    proc = _judge(tmp_path, checks=[OWN, _check_run("rust / test"), NO_RUNNER])
+    assert proc.returncode == 1
+    assert "::error::did not run to a result: local / test (macos-latest) (cancelled)" in proc.stdout
+    assert "repos/o/r/commits/h/check-runs" in (tmp_path / "gh.log").read_text(encoding="utf-8")
+
+
+@pytest.mark.parametrize("other", [
+    _check_run("release-pr-current", "skipped"),
+    _check_run("neutral", "neutral"),
+    # needs reports a failure that counts; continue-on-error makes one that does not.
+    _check_run("experimental", "failure"),
+    # A build job of the same Create release PR run may still be running.
+    _check_run("build / x", None, status="in_progress"),
+    # Another run on the same commit, and a run whose id merely starts alike.
+    {**NO_RUNNER, "details_url": "https://github.com/o/r/actions/runs/7/job/1"},
+    {**NO_RUNNER, "details_url": "https://github.com/o/r/actions/runs/421/job/1"},
+])
+def test_ci_passed_ignores_what_is_no_missing_result_of_this_run(tmp_path, other):
+    proc = _judge(tmp_path, checks=[OWN, other])
+    assert proc.returncode == 0, proc.stdout + proc.stderr
+
+
+def test_ci_passed_reads_the_jobs_again_after_an_api_error(tmp_path):
+    assert _judge(tmp_path, gh_fails=2).returncode == 0
+
+
+@pytest.mark.parametrize("case", [{"gh_fails": 99}, {"checks": []}])
+def test_ci_passed_is_red_when_it_cannot_read_the_jobs(tmp_path, case):
+    proc = _judge(tmp_path, **case)
+    assert proc.returncode == 1
+    assert "::error::could not read the jobs of this run" in proc.stdout
+
+
+def test_ci_passed_prints_the_result_of_each_needed_job(tmp_path):
+    proc = _judge(tmp_path, NEEDS='{"local": {"result": "skipped", "outputs": {"x": "y"}}}')
+    assert "local: skipped" in proc.stdout
+
+
+def test_a_release_pull_request_does_not_ask_for_the_jobs(tmp_path):
+    proc = _judge(tmp_path, checks=[NO_RUNNER], MODE="release")
+    assert proc.returncode == 0 and not (tmp_path / "gh.log").exists()
 
 
 def test_release_pr_current_runs_on_push_only_and_may_write_checks():
