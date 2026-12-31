@@ -77,7 +77,9 @@ They read a verdict that repo-infra computes:
 - `ci-passed` in `ci.yml` needs the job `release-verdict`, which calls
   `ri-release-verdict` and outputs `mode`, `ok` and `message`. In release mode
   `ci-passed` passes when `ok` is `true` and prints `message` otherwise; in
-  ordinary mode it fails when a needed job failed or was cancelled. It fails when
+  ordinary mode it fails when a needed job failed or was cancelled, and when the
+  check runs of the commit list a job of the run that never got a runner, which
+  `needs.*.result` does not show (#200); that takes `checks: read`. It fails when
   `release-verdict` itself was skipped, failed or was cancelled, so a missing
   verdict is never green.
 - `changelog-updated` in `changelog.yml` needs the job `changelog`, which calls
