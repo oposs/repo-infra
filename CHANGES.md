@@ -14,6 +14,17 @@ pull request adds its entry as a file in `CHANGES.d/new/`,
 `CHANGES.d/changed/` or `CHANGES.d/fixed/`. The release pull request moves
 the entries into this file.
 
+## 2.23.1 - 2026-12-31
+
+### Fixed
+
+- `ci-passed` was green although a job never ran, for example a macOS job that
+  ended with "The job was not acquired by Runner of type hosted even after
+  multiple attempts", so an untested pull request could be merged. It is now red
+  and names the job, and its log lists the result of each needed job. Each
+  repository has to copy the new `ci-passed` job into its `ci.yml`; until then
+  `check` reports "ci-passed differs from the pattern". (#200)
+
 ## 2.23.0 - 2026-12-15
 
 ### New
